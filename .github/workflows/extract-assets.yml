@@ -1,0 +1,41 @@
+name: Extract Granny Unity Assets (UnityPy)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag containing sharedassets*.assets'
+        required: true
+        default: 'raw-assets'
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install UnityPy
+        run: pip install UnityPy Pillow
+      - name: Download decrypted assets from Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/raw /tmp/out
+          gh release download "${{ github.event.inputs.release_tag }}" -D /tmp/raw --repo "${{ github.repository }}" || true
+          ls -lh /tmp/raw
+      - name: Dump original meshes, textures, and audio
+        run: python tools/extract_unity_assets.py /tmp/raw /tmp/out
+      - name: Pack extracted assets
+        run: |
+          cd /tmp/out
+          zip -r "$GITHUB_WORKSPACE/granny-extracted-assets.zip" .
+          ls -lh "$GITHUB_WORKSPACE/granny-extracted-assets.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: granny-extracted-assets
+          path: granny-extracted-assets.zip
