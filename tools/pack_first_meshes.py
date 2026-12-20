@@ -104,3 +104,9 @@ with open(out_h, "w", encoding="utf-8") as f:
 print(f"Packed {len(meshes)} meshes, tex={os.path.basename(tex_path) if tex_path else 'none'}")
 for name, verts in meshes:
     print(f"  {name}: {len(verts)} verts")
+
+
+for name, verts in meshes:
+    xs=[v[0] for v in verts]; ys=[v[1] for v in verts]; zs=[v[2] for v in verts]
+    print(f"STATS {name}: x=[{min(xs):.3f},{max(xs):.3f}] y=[{min(ys):.3f},{max(ys):.3f}] z=[{min(zs):.3f},{max(zs):.3f}]")
+    print("  sample:", verts[:3])
