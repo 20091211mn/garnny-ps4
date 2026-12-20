@@ -67,7 +67,7 @@ static bool initPiglet() {
     const EGLint ca[]={EGL_CONTEXT_CLIENT_VERSION,2,EGL_NONE}; const EGLint wa[]={EGL_RENDER_BUFFER,EGL_BACK_BUFFER,EGL_NONE};
     gD=eglGetDisplay(EGL_DEFAULT_DISPLAY); EGLint maj=0,min=0,nc=0; EGLConfig cfg;
     if (gD==EGL_NO_DISPLAY||!eglInitialize(gD,&maj,&min)) return false;
-    eglBindAPI(EGL_OPENGL_ES_API); eglSwapInterval(gD,1);
+    eglBindAPI(EGL_OPENGL_ES_API); eglSwapInterval(gD,0);
     const int ds[3]={24,16,0};
     for (int i=0;i<3&&gS==EGL_NO_SURFACE;i++){ at[9]=ds[i]; if(eglChooseConfig(gD,at,&cfg,1,&nc)&&nc>0) gS=eglCreateWindowSurface(gD,cfg,&w,wa); }
     if (gS==EGL_NO_SURFACE) return false;
