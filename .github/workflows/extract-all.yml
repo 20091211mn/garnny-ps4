@@ -1,0 +1,33 @@
+name: Extract Granny Audio + Scenes + Index Check
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  extract:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install UnityPy
+        run: pip install UnityPy Pillow
+      - name: Download all raw assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/raw /tmp/out
+          gh release download raw-assets -D /tmp/raw --repo "${{ github.repository }}"
+          ls -lh /tmp/raw
+      - name: Extract audio, scenes, and mesh index check
+        run: python tools/extract_all.py /tmp/raw /tmp/out
+      - name: Pack extracted data
+        run: |
+          cd /tmp/out
+          zip -r "$GITHUB_WORKSPACE/granny-audio-scenes.zip" .
+          ls -lh "$GITHUB_WORKSPACE/granny-audio-scenes.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: granny-audio-scenes
+          path: granny-audio-scenes.zip
