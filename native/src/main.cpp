@@ -118,7 +118,7 @@ int main(void) {
     OrbisUserServiceUserId uid=ORBIS_USER_SERVICE_USER_ID_SYSTEM; sceUserServiceGetInitialUser(&uid);
     gPad=scePadOpen(uid,ORBIS_PAD_PORT_TYPE_STANDARD,0,NULL);
     glog("pad=%d", gPad);
-    sceSystemServiceHideSplashScreen();
+    glog("loading SYS_SERVICE"); sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_SYSTEM_SERVICE); glog("hide splash"); sceSystemServiceHideSplashScreen(); glog("splash hidden");
 
     float cx=0.f, cy=0.f, cz=4.5f, yaw=0.f, pitch=0.f, spin=0.f;
     int cur=0, frames=0; uint32_t prevBtn=0;
@@ -158,7 +158,7 @@ int main(void) {
             glEnableVertexAttribArray(aTex);
             glVertexAttribPointer(aPos,3,GL_FLOAT,GL_FALSE,5*sizeof(float),(const void*)0);
             glVertexAttribPointer(aTex,2,GL_FLOAT,GL_FALSE,5*sizeof(float),(const void*)(3*sizeof(float)));
-            glDrawArrays(GL_TRIANGLES,0,GR_MESHES[cur].count);
+            if(frames==0) glog("calling glDrawArrays %d", GR_MESHES[cur].count); glDrawArrays(GL_TRIANGLES,0,GR_MESHES[cur].count); if(frames==0) glog("glDrawArrays returned");
         }
         if (frames < 3) glog("frame %d draw err=0x%x", frames, (unsigned)glGetError());
         EGLBoolean sr = eglSwapBuffers(gD,gS);
