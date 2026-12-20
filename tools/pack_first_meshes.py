@@ -1,3 +1,4 @@
+import math
 import os, sys, glob
 from PIL import Image
 
@@ -30,7 +31,9 @@ def load_obj(path, max_tris=12000):
                         u, v = vts[ti] if 0 <= ti < len(vts) else (0.0, 0.0)
                         idx.append((vx, vy, vz, u, v))
                 for i in range(1, len(idx) - 1):
-                    out.extend([idx[0], idx[i], idx[i+1]])
+                    tri = (idx[0], idx[i], idx[i+1])
+                    if all(math.isfinite(val) for v in tri for val in v):
+                        out.extend(tri)
     if not out:
         return None
     xs = [p[0] for p in out]; ys = [p[1] for p in out]; zs = [p[2] for p in out]
@@ -89,7 +92,7 @@ with open(out_h, "w", encoding="utf-8") as f:
         f.write(f"// {name} ({len(verts)} verts)\n")
         f.write(f"static const float GR_MESH_{mi}[] = {{\n")
         for x,y,z,u,v in verts:
-            f.write(f"{x:.4f}f,{y:.4f}f,{z:.4f}f,{u:.4f}f,{v:.4f}f,\n")
+            f.write(f"{(x if math.isfinite(x) else 0):.4f}f,{(y if math.isfinite(y) else 0):.4f}f,{(z if math.isfinite(z) else 0):.4f}f,{(u if math.isfinite(u) else 0):.4f}f,{(v if math.isfinite(v) else 0):.4f}f,\n")
         f.write("};\n")
     f.write(f"struct GrMesh {{ const char* name; const float* data; int count; }};\n")
     f.write(f"static const GrMesh GR_MESHES[{len(meshes)}] = {{\n")
