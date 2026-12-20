@@ -114,7 +114,7 @@ int main(void) {
     if (!initPiglet()) { glog("init failed"); for(;;) sceKernelUsleep(100000); }
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE);
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_PAD);
-    sceUserServiceInitialize(NULL); scePadInit();
+    OrbisUserServiceInitializeParams up; up.priority=ORBIS_KERNEL_PRIO_FIFO_LOWEST; sceUserServiceInitialize(&up); scePadInit();
     OrbisUserServiceUserId uid=ORBIS_USER_SERVICE_USER_ID_SYSTEM; sceUserServiceGetInitialUser(&uid);
     gPad=scePadOpen(uid,ORBIS_PAD_PORT_TYPE_STANDARD,0,NULL);
     glog("pad=%d", gPad);
@@ -126,7 +126,7 @@ int main(void) {
     glEnable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE);
 
     for (;;) {
-        if (gPad>=0 && scePadReadState(gPad,&gPd)==0) {
+        memset(&gPd,0,sizeof(gPd)); int pr=(gPad>=0)?scePadReadState(gPad,&gPd):-1; if (frames==0) glog("padRead=%d",pr); if (pr==0) { if (gPd.buttons && gPd.buttons!=prevBtn) glog("btn=0x%x",(unsigned)gPd.buttons);
             float lx=((int)gPd.leftStick.x-128)/127.f, ly=((int)gPd.leftStick.y-128)/127.f;
             float rx=((int)gPd.rightStick.x-128)/127.f, ry=((int)gPd.rightStick.y-128)/127.f;
             if (fabsf(lx)<0.12f) lx=0; if (fabsf(ly)<0.12f) ly=0;
