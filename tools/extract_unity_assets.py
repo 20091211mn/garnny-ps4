@@ -25,7 +25,7 @@ def main():
             tname = obj.type.name
             try:
                 if tname == "Mesh":
-                    data = obj.read()
+                    data = obj.read(check_read=False)
                     name = f"{data.m_Name or 'mesh'}_{obj.path_id}.obj".replace("/", "_")
                     obj_text = data.export()
                     if obj_text:
