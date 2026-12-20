@@ -47,7 +47,8 @@ static void m4rotX(float* m, float a) { m4id(m); float c=cosf(a),s=sinf(a); m[5]
 static void m4trans(float* m, float x, float y, float z) { m4id(m); m[12]=x; m[13]=y; m[14]=z; }
 
 static EGLDisplay gD=EGL_NO_DISPLAY; static EGLSurface gS=EGL_NO_SURFACE; static EGLContext gC=EGL_NO_CONTEXT;
-static GLuint gPg=0, gTex=0; static GLint uVP=-1, uM=-1, uSam=-1, aPos=-1, aTex=-1;
+static GLuint gPg=0, gTex=0, gVBO[16]={0};
+static GLint uVP=-1, uM=-1, uSam=-1, aPos=-1, aTex=-1;
 static int gPad=-1; static OrbisPadData gPd;
 
 static bool initPiglet() {
@@ -74,9 +75,7 @@ static bool initPiglet() {
     eglMakeCurrent(gD,gS,gS,gC); glViewport(0,0,OUT_W,OUT_H);
 
     unsigned char *vp=nullptr, *fp=nullptr; uint64_t vl=0, fl=0;
-    if (!fetchSh("trilithium/vpBasic.vert",vp,vl) || !fetchSh("trilithium/fpTexture.frag",fp,fl)) {
-        glog("trilithium shaders missing"); return false;
-    }
+    if (!fetchSh("trilithium/vpBasic.vert",vp,vl) || !fetchSh("trilithium/fpTexture.frag",fp,fl)) return false;
     GLuint vs=glCreateShader(GL_VERTEX_SHADER), fs=glCreateShader(GL_FRAGMENT_SHADER);
     gPg=glCreateProgram();
     glShaderBinary(1,&vs,0,vp,vl); glShaderBinary(1,&fs,0,fp,fl);
@@ -90,27 +89,39 @@ static bool initPiglet() {
     if (!ok || uVP<0 || aPos<0 || aTex<0) return false;
 
     glGenTextures(1,&gTex); glBindTexture(GL_TEXTURE_2D,gTex);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
     glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,GR_TEX_W,GR_TEX_H,0,GL_RGBA,GL_UNSIGNED_BYTE,GR_TEX_RGBA);
+    glog("texture uploaded err=0x%x", (unsigned)glGetError());
+
+    int n = GR_MESH_COUNT < 16 ? GR_MESH_COUNT : 16;
+    glGenBuffers(n, gVBO);
+    for (int i=0; i<n; i++) {
+        glBindBuffer(GL_ARRAY_BUFFER, gVBO[i]);
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)GR_MESHES[i].count * 5 * sizeof(float), GR_MESHES[i].data, GL_STATIC_DRAW);
+        glog("VBO[%d] %s verts=%d err=0x%x", i, GR_MESHES[i].name, GR_MESHES[i].count, (unsigned)glGetError());
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
     return true;
 }
 
 int main(void) {
     remove(LOG_FILE);
-    glog("=== Granny PS4 3D Viewer (Real Meshes: %d) ===", GR_MESH_COUNT);
+    glog("=== Granny PS4 3D VBO Viewer (Meshes: %d) ===", GR_MESH_COUNT);
     if (!initPiglet()) { glog("init failed"); for(;;) sceKernelUsleep(100000); }
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE);
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_PAD);
     sceUserServiceInitialize(NULL); scePadInit();
     OrbisUserServiceUserId uid=ORBIS_USER_SERVICE_USER_ID_SYSTEM; sceUserServiceGetInitialUser(&uid);
     gPad=scePadOpen(uid,ORBIS_PAD_PORT_TYPE_STANDARD,0,NULL);
+    glog("pad=%d", gPad);
     sceSystemServiceHideSplashScreen();
 
     float cx=0.f, cy=0.f, cz=4.5f, yaw=0.f, pitch=0.f, spin=0.f;
-    int cur=0; uint32_t prevBtn=0;
+    int cur=0, frames=0; uint32_t prevBtn=0;
     float P[16]; m4persp(P, 1.05f, (float)OUT_W/(float)OUT_H, 0.1f, 200.f);
     glEnable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE);
 
@@ -133,7 +144,7 @@ int main(void) {
         m4mul(RX,RY,V); m4mul(V,T,V); m4mul(P,V,VP);
         m4rotY(M,spin);
 
-        glClearColor(0.06f, 0.03f, 0.04f, 1.f);
+        glClearColor(0.08f, 0.03f, 0.05f, 1.f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glUseProgram(gPg);
         glUniformMatrix4fv(uVP,1,GL_FALSE,VP);
@@ -142,14 +153,17 @@ int main(void) {
         if (uSam>=0) glUniform1i(uSam,0);
 
         if (GR_MESH_COUNT > 0) {
-            const float* d = GR_MESHES[cur].data;
+            glBindBuffer(GL_ARRAY_BUFFER, gVBO[cur]);
             glEnableVertexAttribArray(aPos);
             glEnableVertexAttribArray(aTex);
-            glVertexAttribPointer(aPos,3,GL_FLOAT,GL_FALSE,5*sizeof(float),d);
-            glVertexAttribPointer(aTex,2,GL_FLOAT,GL_FALSE,5*sizeof(float),d+3);
+            glVertexAttribPointer(aPos,3,GL_FLOAT,GL_FALSE,5*sizeof(float),(const void*)0);
+            glVertexAttribPointer(aTex,2,GL_FLOAT,GL_FALSE,5*sizeof(float),(const void*)(3*sizeof(float)));
             glDrawArrays(GL_TRIANGLES,0,GR_MESHES[cur].count);
         }
-        eglSwapBuffers(gD,gS);
+        if (frames < 3) glog("frame %d draw err=0x%x", frames, (unsigned)glGetError());
+        EGLBoolean sr = eglSwapBuffers(gD,gS);
+        if (frames < 3) glog("frame %d swap=%d err=0x%x", frames, (int)sr, (unsigned)eglGetError());
+        frames++;
     }
     return 0;
 }
