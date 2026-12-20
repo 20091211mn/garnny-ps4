@@ -1,10 +1,14 @@
-import math
-import os, sys, glob
+import os, sys, glob, math, struct
 from PIL import Image
+
+def bswap_f(x):
+    try:
+        return struct.unpack('>f', struct.pack('<f', x))[0]
+    except Exception:
+        return float('nan')
 
 assets_dir = sys.argv[1]
 out_h = sys.argv[2]
-
 mesh_dir = os.path.join(assets_dir, "meshes")
 tex_dir = os.path.join(assets_dir, "textures")
 
@@ -14,10 +18,13 @@ def load_obj(path, max_tris=12000):
         for line in f:
             if line.startswith("v "):
                 p = line.split()
-                if len(p) >= 4: vs.append((float(p[1]), float(p[2]), float(p[3])))
+                if len(p) >= 4:
+                    vs.append((bswap_f(float(p[1])), bswap_f(float(p[2])), bswap_f(float(p[3]))))
             elif line.startswith("vt "):
                 p = line.split()
-                if len(p) >= 3: vts.append((float(p[1]), 1.0 - float(p[2])))
+                if len(p) >= 3:
+                    u = bswap_f(float(p[1])); v = bswap_f(float(p[2]))
+                    vts.append((u, 1.0 - v))
             elif line.startswith("f "):
                 if len(out) >= max_tris * 3: break
                 pts = line.split()[1:]
@@ -32,7 +39,7 @@ def load_obj(path, max_tris=12000):
                         idx.append((vx, vy, vz, u, v))
                 for i in range(1, len(idx) - 1):
                     tri = (idx[0], idx[i], idx[i+1])
-                    if all(math.isfinite(val) for v in tri for val in v):
+                    if all(math.isfinite(val) for vert in tri for val in vert):
                         out.extend(tri)
     if not out:
         return None
@@ -42,8 +49,7 @@ def load_obj(path, max_tris=12000):
     sc = 2.6 / span
     return [((x-cx)*sc, (y-cy)*sc, (z-cz)*sc, u, v) for x,y,z,u,v in out]
 
-# Pick up to 6 iconic / solid Granny meshes
-preferred = ["MomIsChained", "ShotGun", "MetalLockerDoor", "Wheelchair", "BearTrap", "MeatOnPlate", "Melon", "Door"]
+preferred = ["Wheelchair", "MomIsChained", "ShotGun", "MetalLockerDoor", "BearTrap", "MeatOnPlate", "Melon", "Door"]
 all_objs = sorted(glob.glob(os.path.join(mesh_dir, "*.obj")))
 chosen = []
 for key in preferred:
@@ -63,7 +69,6 @@ for p in chosen:
     if verts and len(verts) >= 3:
         meshes.append((os.path.basename(p), verts))
 
-# Pick one real Granny wood/house texture (256x256 RGBA)
 tex_candidates = sorted(glob.glob(os.path.join(tex_dir, "*.png")))
 tex_path = None
 for key in ["HouseUpdateGolv", "WoodPlanks", "Dpadlock", "WallLamp", "Wheelchair"]:
@@ -92,7 +97,7 @@ with open(out_h, "w", encoding="utf-8") as f:
         f.write(f"// {name} ({len(verts)} verts)\n")
         f.write(f"static const float GR_MESH_{mi}[] = {{\n")
         for x,y,z,u,v in verts:
-            f.write(f"{(x if math.isfinite(x) else 0):.4f}f,{(y if math.isfinite(y) else 0):.4f}f,{(z if math.isfinite(z) else 0):.4f}f,{(u if math.isfinite(u) else 0):.4f}f,{(v if math.isfinite(v) else 0):.4f}f,\n")
+            f.write(f"{x:.4f}f,{y:.4f}f,{z:.4f}f,{u:.4f}f,{v:.4f}f,\n")
         f.write("};\n")
     f.write(f"struct GrMesh {{ const char* name; const float* data; int count; }};\n")
     f.write(f"static const GrMesh GR_MESHES[{len(meshes)}] = {{\n")
@@ -101,12 +106,7 @@ with open(out_h, "w", encoding="utf-8") as f:
     f.write("};\n")
     f.write(f"static const int GR_MESH_COUNT = {len(meshes)};\n")
 
-print(f"Packed {len(meshes)} meshes, tex={os.path.basename(tex_path) if tex_path else 'none'}")
-for name, verts in meshes:
-    print(f"  {name}: {len(verts)} verts")
-
-
+print(f"Packed {len(meshes)} clean BE-fixed meshes, tex={os.path.basename(tex_path) if tex_path else 'none'}")
 for name, verts in meshes:
     xs=[v[0] for v in verts]; ys=[v[1] for v in verts]; zs=[v[2] for v in verts]
-    print(f"STATS {name}: x=[{min(xs):.3f},{max(xs):.3f}] y=[{min(ys):.3f},{max(ys):.3f}] z=[{min(zs):.3f},{max(zs):.3f}]")
-    print("  sample:", verts[:3])
+    print(f"  {name}: {len(verts)} verts x=[{min(xs):.2f},{max(xs):.2f}] y=[{min(ys):.2f},{max(ys):.2f}] z=[{min(zs):.2f},{max(zs):.2f}]")
