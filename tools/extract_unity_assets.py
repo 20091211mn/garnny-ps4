@@ -26,7 +26,7 @@ def main():
             try:
                 if tname == "Mesh":
                     data = obj.read()
-                    name = f"{data.name or 'mesh'}_{obj.path_id}.obj".replace("/", "_")
+                    name = f"{data.m_Name or 'mesh'}_{obj.path_id}.obj".replace("/", "_")
                     obj_text = data.export()
                     if obj_text:
                         with open(os.path.join(mesh_dir, name), "w", encoding="utf-8") as fp:
@@ -35,7 +35,7 @@ def main():
                         fsum["meshes"] += 1
                 elif tname == "Texture2D":
                     data = obj.read()
-                    name = f"{data.name or 'tex'}_{obj.path_id}.png".replace("/", "_")
+                    name = f"{data.m_Name or 'tex'}_{obj.path_id}.png".replace("/", "_")
                     data.image.save(os.path.join(tex_dir, name))
                     summary["textures"] += 1
                     fsum["textures"] += 1
