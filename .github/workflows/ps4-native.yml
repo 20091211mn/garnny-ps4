@@ -29,6 +29,7 @@ jobs:
           mkdir -p /tmp/ga /tmp/ga_ext
           gh run download 50641337918 -n granny-extracted-assets -D /tmp/ga --repo "${{ github.repository }}"
           unzip -q /tmp/ga/granny-extracted-assets.zip -d /tmp/ga_ext
+          python tools/check_endian.py /tmp/ga_ext
           python tools/pack_first_meshes.py /tmp/ga_ext native/src/granny_data.h
       - name: Install libssl1.1
         run: |
