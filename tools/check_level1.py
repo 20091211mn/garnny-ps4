@@ -14,8 +14,7 @@ def bswap_f(x):
 def fix_vec(vals):
     if all(math.isfinite(v) and abs(v) < 5000.0 for v in vals):
         return vals, False
-    sw = [bswap_f(v) for v in vals]
-    return sw, True
+    return [bswap_f(v) for v in vals], True
 
 drawables = []
 tex_matched = 0
@@ -23,31 +22,26 @@ comp_types = {}
 
 for obj in env.objects:
     af = str(getattr(obj.assets_file, "name", "") or "")
-    if obj.type.name == "GameObject" and ("level1" in af.lower() or af == ""):
+    if obj.type.name == "GameObject" and "level1" in af.lower():
         try:
             go = obj.read(check_read=False)
             gname = getattr(go, "m_Name", "") or ""
             pos = None
-            rot = None
             scale = None
+            swapped_pos = False
             mesh_name = ""
             tex_name = ""
             for pair in getattr(go, "m_Component", []):
-                pptr = getattr(pair, "component", pair)
-                ct = getattr(pptr, "type", None)
-                ctn = ct.name if hasattr(ct, "name") else str(type(pptr).__name__)
-                comp_types[ctn] = comp_types.get(ctn, 0) + 1
+                pptr = pair[1] if isinstance(pair, (tuple, list)) and len(pair) >= 2 else getattr(pair, "component", pair)
                 try:
                     c = pptr.read(check_read=False)
                 except Exception:
                     continue
                 cn = type(c).__name__
-                comp_types["obj:" + cn] = comp_types.get("obj:" + cn, 0) + 1
+                comp_types[cn] = comp_types.get(cn, 0) + 1
                 if hasattr(c, "m_LocalPosition"):
                     lp = c.m_LocalPosition
-                    pos, swp = fix_vec([float(lp.x), float(lp.y), float(lp.z)])
-                    lr = c.m_LocalRotation
-                    rot, _ = fix_vec([float(lr.x), float(lr.y), float(lr.z), float(lr.w)])
+                    pos, swapped_pos = fix_vec([float(lp.x), float(lp.y), float(lp.z)])
                     ls = c.m_LocalScale
                     scale, _ = fix_vec([float(ls.x), float(ls.y), float(ls.z)])
                 elif hasattr(c, "m_Mesh") and getattr(c.m_Mesh, "path_id", 0) != 0:
@@ -74,16 +68,18 @@ for obj in env.objects:
                 drawables.append({
                     "go": gname, "mesh": mesh_name, "tex": tex_name,
                     "pos": [round(x, 2) for x in pos] if pos else None,
+                    "swapped": swapped_pos,
                     "scale": [round(x, 2) for x in scale] if scale else None,
                 })
-        except Exception as e:
+        except Exception:
             pass
 
 out = {
-    "assets_files": sorted(set(str(getattr(o.assets_file, "name", "")) for o in env.objects))[:20],
     "level1_drawables": len(drawables),
     "tex_matched": tex_matched,
-    "comp_types_top": dict(list(sorted(comp_types.items(), key=lambda x: -x[1]))[:12]),
+    "comp_types": dict(sorted(comp_types.items(), key=lambda x: -x[1])[:10]),
+    "unique_meshes": len(set(d["mesh"] for d in drawables)),
+    "unique_tex": len(set(d["tex"] for d in drawables if d["tex"])),
     "samples": drawables[:15],
 }
 print("LEVEL1_JSON=" + json.dumps(out, indent=2), flush=True)
