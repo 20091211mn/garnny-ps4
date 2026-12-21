@@ -119,7 +119,7 @@ static bool initPiglet() {
     if ((int)sceKernelLoadStartModule((pre+"libScePrecompiledShaders.sprx").c_str(),0,NULL,0,NULL,&mret)<0) return false;
     OrbisPglConfig c; memset(&c,0,sizeof(c)); c.size=sizeof(c);
     c.flags=ORBIS_PGL_FLAGS_USE_COMPOSITE_EXT|ORBIS_PGL_FLAGS_USE_FLEXIBLE_MEMORY|0x60; c.processOrder=1;
-    c.systemSharedMemorySize=250*1024*1024; c.videoSharedMemorySize=512*1024*1024; c.maxMappedFlexibleMemory=170*1024*1024;
+    c.systemSharedMemorySize=250*1024*1024; c.videoSharedMemorySize=768*1024*1024; c.maxMappedFlexibleMemory=170*1024*1024;
     c.drawCommandBufferSize=4*1024*1024; c.lcueResourceBufferSize=4*1024*1024;
     c.dbgPosCmd_0x40=OUT_W; c.dbgPosCmd_0x44=OUT_H; c.unk_0x5C=2;
     if (!scePigletSetConfigurationVSH(&c)) return false;
@@ -176,6 +176,7 @@ int main(void) {
     float cx=gSpawnX, cy=gSpawnY, cz=gSpawnZ, yaw=0.f, pitch=0.f;
     float P[16]; m4persp(P, 1.1f, (float)OUT_W/(float)OUT_H, 0.1f, 600.f);
     glEnable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
     int frames=0; uint32_t prevBtn=0; bool fast=false;
     for (;;) {

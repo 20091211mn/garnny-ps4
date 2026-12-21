@@ -175,7 +175,7 @@ def get_world(tid, depth=0):
 
 mesh_map = {}
 mesh_list = []
-MAX_TRIS_PER_MESH = 2500
+MAX_TRIS_PER_MESH = 4500
 
 def get_mesh_idx(mpid):
     if mpid in mesh_map: return mesh_map[mpid]
@@ -216,10 +216,10 @@ def get_mesh_idx(mpid):
     except Exception:
         return -1
 
-TEX_SIZE = 128
+TEX_SIZE = 256
 tex_map = {}
 tex_list = []
-MAX_TEX = 180
+MAX_TEX = 400
 
 tex_errs = 0
 def get_tex_idx(mat_pptr):
@@ -236,7 +236,7 @@ def get_tex_idx(mat_pptr):
                 tname = getattr(t, "m_Name", "") or str(int(tp.path_id))
                 if tname in tex_map: return tex_map[tname]
                 if len(tex_list) >= MAX_TEX: return -1
-                img = t.image.convert("RGBA").resize((TEX_SIZE, TEX_SIZE))
+                img = t.image.convert("RGBA").resize((TEX_SIZE, TEX_SIZE), Image.BILINEAR)
                 tex_map[tname] = len(tex_list)
                 tex_list.append(img.tobytes())
                 if len(tex_list) <= 3: print(f"TEX_OK[{len(tex_list)-1}]={tname}", flush=True)
