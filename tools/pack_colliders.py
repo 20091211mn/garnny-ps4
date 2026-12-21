@@ -110,8 +110,11 @@ def xf_pt(m, p):
     )
 
 aabbs = []
+d_notr = d_nan = d_far = d_thin = d_huge = 0
+samples = []
 for gid, cx, cy, cz, sx, sy, sz in boxes:
     if gid not in transforms_by_gid:
+        d_notr += 1
         continue
     _, _, _, _, tid = transforms_by_gid[gid]
     m = get_world(tid)
@@ -124,9 +127,21 @@ for gid, cx, cy, cz, sx, sy, sz in boxes:
     mnx, mxx = min(xs), max(xs)
     mny, mxy = min(ys), max(ys)
     mnz, mxz = min(zs), max(zs)
+    dx_, dy_, dz_ = (mxx-mnx), (mxy-mny), (mxz-mnz)
     vals = (mnx, mny, mnz, mxx, mxy, mxz)
-    if all(math.isfinite(v) and abs(v) < 600.0 for v in vals) and (mxx-mnx) > 0.02 and (mxy-mny) > 0.02 and (mxz-mnz) > 0.02:
+    if not all(math.isfinite(v) for v in vals):
+        d_nan += 1
+    elif not all(abs(v) < 2000.0 for v in vals):
+        d_far += 1
+        if len(samples) < 5: samples.append(("far", round(mnx,1), round(mny,1), round(mnz,1), round(dx_,1), round(dy_,1), round(dz_,1)))
+    elif dx_ > 150.0 or dy_ > 150.0 or dz_ > 150.0:
+        d_huge += 1
+    elif dx_ <= 0.005 or dy_ <= 0.005 or dz_ <= 0.005:
+        d_thin += 1
+        if len(samples) < 5: samples.append(("thin", round(dx_,4), round(dy_,4), round(dz_,4)))
+    else:
         aabbs.append(vals)
+print(f"COL_DROP no_tr={d_notr} nan={d_nan} far={d_far} huge={d_huge} thin={d_thin} kept={len(aabbs)} samples={samples}", flush=True)
 
 for gid, nm in spawn_targets.items():
     if gid in transforms_by_gid:
