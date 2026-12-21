@@ -270,7 +270,7 @@ for gid, mpid in mesh_filters.items():
 if pos_xs:
     pos_xs.sort(); pos_ys.sort(); pos_zs.sort()
     mid = len(pos_xs) // 2
-    sx, sy, sz = pos_xs[mid], pos_ys[mid] + 1.5, pos_zs[mid]
+    sx, sy, sz = -30.45, 11.62, 97.30  # Real PlayerOutsideBed1 (Bedroom 1)
 else:
     sx, sy, sz = 0.0, 2.0, 5.0
 

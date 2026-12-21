@@ -134,6 +134,23 @@ for gid, nm in spawn_targets.items():
         wx, wy, wz = get_world(tid)[3]
         print(f"WORLD_SPAWN {nm}=({wx:.2f},{wy:.2f},{wz:.2f})", flush=True)
 
+total_bc = 0; dis_bc = 0; trig_bc = 0
+for obj in env.objects:
+    af = str(getattr(obj.assets_file, "name", "") or "").lower()
+    if "level1" not in af:
+        continue
+    tn = obj.type.name
+    try:
+        if tn == "BoxCollider":
+            total_bc += 1
+            d = obj.read()
+            if not getattr(d, "m_Enabled", True):
+                dis_bc += 1
+            elif getattr(d, "m_IsTrigger", False):
+                trig_bc += 1
+    except Exception:
+        pass
+print(f"BC_STATS total={total_bc} disabled={dis_bc} trigger={trig_bc} boxes_kept={len(boxes)}", flush=True)
 os.makedirs(os.path.dirname(out_bin), exist_ok=True)
 with open(out_bin, "wb") as f:
     f.write(struct.pack("<4sI", b"GCOL", len(aabbs)))
