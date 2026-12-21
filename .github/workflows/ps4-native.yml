@@ -72,7 +72,7 @@ jobs:
           ( cd "$S/$N"
             sed -i "s/^LIBS .*/LIBS        := -lc -lkernel -lc++ -lSceShellCoreUtil -lSceSysmodule -lSceSystemService -lScePigletv2VSH -lScePrecompiledShaders -lSceRtc -lSceUserService -lScePad -lSceAudioOut/" Makefile
             sed -i "s/^EXTRAFLAGS .*/EXTRAFLAGS  := -fexceptions -fcxx-exceptions -O2 -fno-math-errno -DBUILD_ID=$BUILD/" Makefile
-            sed -i "s/^VERSION .*/VERSION     := $VER/; s/^TITLE .*/TITLE       := Granny PS4/; s/^TITLE_ID .*/TITLE_ID    := BREW00791/; s/^CONTENT_ID .*/CONTENT_ID  := IV0000-BREW00791_00-GRANNYPS40000000/" Makefile
+            sed -i "s/^VERSION .*/VERSION     := $VER/; s/^TITLE .*/TITLE       := Granny PS4/; s/^TITLE_ID .*/TITLE_ID    := GRNY00001/; s/^CONTENT_ID .*/CONTENT_ID  := IV0000-GRNY00001_00-GRANNYPS40000000/" Makefile
             sed -i "s|sce_sys/icon0.png|sce_sys/icon0.png $FILES|" Makefile
             [ -f "$GITHUB_WORKSPACE/native/icon0.png" ] && cp "$GITHUB_WORKSPACE/native/icon0.png" sce_sys/icon0.png || true
             [ -f "$GITHUB_WORKSPACE/native/pic1.png" ] && cp "$GITHUB_WORKSPACE/native/pic1.png" sce_sys/pic1.png || true
