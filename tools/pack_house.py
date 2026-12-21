@@ -160,7 +160,7 @@ for obj in env.objects:
     except Exception:
         pass
 
-print(f"Indexed meshes={len(mesh_objs_by_pid)} mats={len(mat_objs_by_pid)} tex={len(tex_objs_by_pid)} lvl1_mf={len(mesh_filters)}", flush=True)
+print(f"Indexed mr={len(mesh_renderers)} meshes={len(mesh_objs_by_pid)} mats={len(mat_objs_by_pid)} tex={len(tex_objs_by_pid)} lvl1_mf={len(mesh_filters)}", flush=True)
 
 world_cache = {}
 def get_world(tid, depth=0):
@@ -224,13 +224,13 @@ MAX_TEX = 180
 tex_errs = 0
 def get_tex_idx(mat_pptr):
     global tex_errs
-    if not mat_pptr: return -1
+    if mat_pptr is None: return -1
     try:
         mat = mat_pptr.read()
         sp = getattr(mat, "m_SavedProperties", None)
         if not sp: return -1
         for k, v in getattr(sp, "m_TexEnvs", []):
-            if k == "_MainTex" and getattr(v, "m_Texture", None) and int(v.m_Texture.path_id) != 0:
+            if ("MainTex" in str(k) or len(tex_list) == 0) and getattr(v, "m_Texture", None) is not None and int(getattr(v.m_Texture, "path_id", 0)) != 0:
                 tp = v.m_Texture
                 t = tp.read()
                 tname = getattr(t, "m_Name", "") or str(int(tp.path_id))
@@ -239,6 +239,7 @@ def get_tex_idx(mat_pptr):
                 img = t.image.convert("RGBA").resize((TEX_SIZE, TEX_SIZE))
                 tex_map[tname] = len(tex_list)
                 tex_list.append(img.tobytes())
+                if len(tex_list) <= 3: print(f"TEX_OK[{len(tex_list)-1}]={tname}", flush=True)
                 return tex_map[tname]
     except Exception as e:
         if tex_errs < 5:
