@@ -73,7 +73,7 @@ jobs:
           cp "$GITHUB_WORKSPACE/menu_assets/"* "$S/$N/assets/"
           echo "=== Copying all assets ==="
           grep -n "create-gp4\|sce_sys\|assets" "$S/$N/Makefile" || true
-          sed -i 's|sce_sys/icon0.png|sce_sys/icon0.png assets/granny_scene.bin assets/menu.pcm assets/ambient.pcm assets/splash.rgba assets/menu.rgba|' "$S/$N/Makefile" || true
+          sed -i 's|sce_sys/icon0.png|sce_sys/icon0.png assets/granny_scene.bin assets/menu.pcm assets/ambient.pcm assets/splash.rgba |' "$S/$N/Makefile" || true
           ( cd "$S/$N"
             sed -i "s/^LIBS .*/LIBS        := -lc -lkernel -lc++ -lSceShellCoreUtil -lSceSysmodule -lSceSystemService -lScePigletv2VSH -lScePrecompiledShaders -lSceRtc -lSceUserService -lScePad -lSceAudioOut/" Makefile
             sed -i "s/^EXTRAFLAGS .*/EXTRAFLAGS  := -fexceptions -fcxx-exceptions -O2 -fno-math-errno -DBUILD_ID=$BUILD/" Makefile
