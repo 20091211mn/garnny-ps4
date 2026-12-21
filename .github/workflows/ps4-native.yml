@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['native/**', 'tools/pack_first_meshes.py', '.github/workflows/ps4-native.yml']
+    paths: ['native/**', 'tools/pack_house.py', '.github/workflows/ps4-native.yml']
 permissions:
   contents: write
   actions: read
@@ -75,17 +75,14 @@ jobs:
             [ -f "$GITHUB_WORKSPACE/native/icon0.png" ] && cp "$GITHUB_WORKSPACE/native/icon0.png" sce_sys/icon0.png || true
             [ -f "$GITHUB_WORKSPACE/native/pic1.png" ] && cp "$GITHUB_WORKSPACE/native/pic1.png" sce_sys/pic1.png || true
             make
-            cp ./*.pkg "$GITHUB_WORKSPACE/GrannyPS4.pkg"; cp ./*.pkg "$GITHUB_WORKSPACE/GrannyPS4-b$BUILD.pkg" )
+            cp ./*.pkg "$GITHUB_WORKSPACE/GrannyPS4.pkg"; true )
       - uses: actions/upload-artifact@v4
         with:
           name: GrannyPS4-pkg
           path: |
             GrannyPS4.pkg
-            GrannyPS4-b*.pkg
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: granny-ps4-latest
           name: Granny PS4 (Native PKG)
-          files: |
-            GrannyPS4.pkg
-            GrannyPS4-b*.pkg
+          files: GrannyPS4.pkg

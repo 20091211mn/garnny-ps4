@@ -155,9 +155,8 @@ for obj in env.objects:
         elif tn == "MeshRenderer":
             gid = int(d.m_GameObject.path_id)
             if d.m_Materials:
-                mat_pid = int(getattr(d.m_Materials[0], "path_id", 0))
-                if mat_pid != 0:
-                    mesh_renderers[gid] = mat_pid
+                if getattr(d.m_Materials[0], "path_id", 0) != 0:
+                    mesh_renderers[gid] = d.m_Materials[0]
     except Exception:
         pass
 
@@ -222,28 +221,29 @@ tex_map = {}
 tex_list = []
 MAX_TEX = 180
 
-def get_tex_idx(mat_pid):
-    if not mat_pid: return -1
-    mobj = mat_objs_by_pid.get(mat_pid)
-    if mobj is None: return -1
+tex_errs = 0
+def get_tex_idx(mat_pptr):
+    global tex_errs
+    if not mat_pptr: return -1
     try:
-        mat = mobj.read(check_read=False)
+        mat = mat_pptr.read()
         sp = getattr(mat, "m_SavedProperties", None)
         if not sp: return -1
         for k, v in getattr(sp, "m_TexEnvs", []):
             if k == "_MainTex" and getattr(v, "m_Texture", None) and int(v.m_Texture.path_id) != 0:
-                tpid = int(v.m_Texture.path_id)
-                if tpid in tex_map: return tex_map[tpid]
+                tp = v.m_Texture
+                t = tp.read()
+                tname = getattr(t, "m_Name", "") or str(int(tp.path_id))
+                if tname in tex_map: return tex_map[tname]
                 if len(tex_list) >= MAX_TEX: return -1
-                tobj = tex_objs_by_pid.get(tpid)
-                if tobj is None: return -1
-                t = tobj.read(check_read=False)
                 img = t.image.convert("RGBA").resize((TEX_SIZE, TEX_SIZE))
-                tex_map[tpid] = len(tex_list)
+                tex_map[tname] = len(tex_list)
                 tex_list.append(img.tobytes())
-                return tex_map[tpid]
-    except Exception:
-        pass
+                return tex_map[tname]
+    except Exception as e:
+        if tex_errs < 5:
+            print(f"tex_err: {e}", flush=True)
+        tex_errs += 1
     return -1
 
 instances = []
@@ -262,7 +262,7 @@ for gid, mpid in mesh_filters.items():
     if abs(wx) > 500 or abs(wy) > 500 or abs(wz) > 500: continue
     mi = get_mesh_idx(mpid)
     if mi < 0: continue
-    ti = get_tex_idx(mesh_renderers.get(gid, 0))
+    ti = get_tex_idx(mesh_renderers.get(gid))
     instances.append((mi, ti, wmat))
     pos_xs.append(wx); pos_ys.append(wy); pos_zs.append(wz)
 
