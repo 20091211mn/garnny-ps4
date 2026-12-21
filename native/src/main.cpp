@@ -65,11 +65,11 @@ static void loadPcm(const char* path, std::vector<int16_t>& out) {
     glog("loaded pcm %s samples=%zu", path, out.size());
 }
 
+static int gAudioPort = -1;
 static void* audioThread(void*) {
-    int rc = sceAudioOutInit();
-    int port = sceAudioOutOpen(ORBIS_USER_SERVICE_USER_ID_SYSTEM, ORBIS_AUDIO_OUT_PORT_TYPE_MAIN, 0, 256, 48000, ORBIS_AUDIO_OUT_PARAM_FORMAT_S16_STEREO);
-    glog("audio init=%d port=%d", rc, port);
-    if (port < 0) return nullptr;
+    glog("audioThread started port=%d", gAudioPort);
+    if (gAudioPort < 0) return nullptr;
+    int port = gAudioPort;
     int16_t buf[256 * 2];
     size_t posMenu = 0, posAmb = 0;
     for (;;) {
@@ -255,7 +255,15 @@ int main(void) {
 
     loadPcm("/app0/assets/menu.pcm", gMenuPcm);
     loadPcm("/app0/assets/ambient.pcm", gAmbPcm);
-    pthread_t ath; pthread_create(&ath, NULL, audioThread, NULL);
+    sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_AUDIOOUT);
+    int arc = sceAudioOutInit();
+    gAudioPort = sceAudioOutOpen(uid, ORBIS_AUDIO_OUT_PORT_TYPE_MAIN, 0, 256, 48000, ORBIS_AUDIO_OUT_PARAM_FORMAT_S16_STEREO);
+    glog("audio init=%d port=%d", arc, gAudioPort);
+    if (gAudioPort >= 0) {
+        pthread_t ath;
+        int ptrc = pthread_create(&ath, NULL, audioThread, NULL);
+        glog("audio pthread=%d", ptrc);
+    }
 
     // 0 = SPLASH, 1 = MENU, 2 = PLAY
     int state = gSplashTex ? 0 : 1;
@@ -330,6 +338,7 @@ int main(void) {
                 glDrawArrays(GL_TRIANGLES,0,m.count);
             }
         }
+        static int frLog=0; if(frLog<3){ glog("frame %d state=%d err=0x%x", frLog, state, (unsigned)glGetError()); frLog++; }
         eglSwapBuffers(gD,gS);
     }
     return 0;
