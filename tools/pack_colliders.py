@@ -136,11 +136,17 @@ for gid, cx, cy, cz, sx, sy, sz in boxes:
         if len(samples) < 5: samples.append(("far", round(mnx,1), round(mny,1), round(mnz,1), round(dx_,1), round(dy_,1), round(dz_,1)))
     elif dx_ > 150.0 or dy_ > 150.0 or dz_ > 150.0:
         d_huge += 1
-    elif dx_ <= 0.005 or dy_ <= 0.005 or dz_ <= 0.005:
+    elif max(dx_, dy_, dz_) < 0.05:
         d_thin += 1
-        if len(samples) < 5: samples.append(("thin", round(dx_,4), round(dy_,4), round(dz_,4)))
     else:
-        aabbs.append(vals)
+        # Thicken flat Unity quads/walls (0.0 thickness) to solid 0.15m slab
+        if dx_ < 0.15:
+            mid = (mnx + mxx) * 0.5; mnx, mxx = mid - 0.075, mid + 0.075
+        if dy_ < 0.15:
+            mid = (mny + mxy) * 0.5; mny, mxy = mid - 0.075, mid + 0.075
+        if dz_ < 0.15:
+            mid = (mnz + mxz) * 0.5; mnz, mxz = mid - 0.075, mid + 0.075
+        aabbs.append((mnx, mny, mnz, mxx, mxy, mxz))
 print(f"COL_DROP no_tr={d_notr} nan={d_nan} far={d_far} huge={d_huge} thin={d_thin} kept={len(aabbs)} samples={samples}", flush=True)
 
 for gid, nm in spawn_targets.items():
