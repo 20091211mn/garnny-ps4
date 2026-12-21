@@ -173,10 +173,11 @@ static bool initPiglet() {
     if ((int)sceKernelLoadStartModule((pre+"libScePrecompiledShaders.sprx").c_str(),0,NULL,0,NULL,&mret)<0) return false;
     OrbisPglConfig c; memset(&c,0,sizeof(c)); c.size=sizeof(c);
     c.flags=ORBIS_PGL_FLAGS_USE_COMPOSITE_EXT|ORBIS_PGL_FLAGS_USE_FLEXIBLE_MEMORY|0x60; c.processOrder=1;
-    c.systemSharedMemorySize=250*1024*1024; c.videoSharedMemorySize=768*1024*1024; c.maxMappedFlexibleMemory=170*1024*1024;
+    c.systemSharedMemorySize=250*1024*1024; c.videoSharedMemorySize=512*1024*1024; c.maxMappedFlexibleMemory=170*1024*1024;
     c.drawCommandBufferSize=4*1024*1024; c.lcueResourceBufferSize=4*1024*1024;
     c.dbgPosCmd_0x40=OUT_W; c.dbgPosCmd_0x44=OUT_H; c.unk_0x5C=2;
-    if (!scePigletSetConfigurationVSH(&c)) return false;
+    if (!scePigletSetConfigurationVSH(&c)) { glog("PigletSetConfig FAILED!"); return false; }
+    glog("PigletSetConfig OK");
     OrbisPglWindow w={0,OUT_W,OUT_H};
     EGLint at[]={EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_ALPHA_SIZE,8,EGL_DEPTH_SIZE,24,EGL_STENCIL_SIZE,0,EGL_SAMPLE_BUFFERS,0,EGL_SAMPLES,0,EGL_RENDERABLE_TYPE,EGL_OPENGL_ES2_BIT,EGL_SURFACE_TYPE,EGL_WINDOW_BIT,EGL_NONE};
     const EGLint ca[]={EGL_CONTEXT_CLIENT_VERSION,2,EGL_NONE}; const EGLint wa[]={EGL_RENDER_BUFFER,EGL_BACK_BUFFER,EGL_NONE};
@@ -226,7 +227,7 @@ static bool initPiglet() {
 static void drawFullscreenTex(GLuint tex) {
     float I[16]; m4id(I);
     glDisable(GL_DEPTH_TEST);
-    glClearColor(0.f, 0.f, 0.f, 1.f);
+    glClearColor(0.12f, 0.02f, 0.03f, 1.f);
     glClear(GL_COLOR_BUFFER_BIT);
     glUseProgram(gPg);
     glUniformMatrix4fv(uVP,1,GL_FALSE,I);
