@@ -69,11 +69,10 @@ jobs:
           cp native/src/*.cpp "$S/$N/$N/"
           cp native/src/*.h "$S/$N/$N/" || true
           mkdir -p "$S/$N/assets"
-          cp "$GITHUB_WORKSPACE/granny_scene.bin" "$S/$N/assets/granny_scene.bin"
-          cp "$GITHUB_WORKSPACE/menu_assets/"* "$S/$N/assets/"
+          cp "$GITHUB_WORKSPACE/granny_scene.bin" "$S/$N/assets/granny_scene.bin"$GITHUB_WORKSPACE/menu_assets/"* "$S/$N/assets/"
           echo "=== Copying all assets ==="
           grep -n "create-gp4\|sce_sys\|assets" "$S/$N/Makefile" || true
-          sed -i 's|sce_sys/icon0.png|sce_sys/icon0.png assets/granny_scene.bin assets/menu.pcm assets/ambient.pcm assets/splash.rgba |' "$S/$N/Makefile" || true
+          sed -i 's|sce_sys/icon0.png|sce_sys/icon0.png assets/granny_scene.bin assets/menu.pcm assets/ambient.pcm assets/step.pcm assets/ui.pcm assets/splash.rgba assets/menu_0.rgba assets/menu_1.rgba assets/menu_2.rgba assets/day1.rgba assets/colliders.bin|' "$S/$N/Makefile" || true
           ( cd "$S/$N"
             sed -i "s/^LIBS .*/LIBS        := -lc -lkernel -lc++ -lSceShellCoreUtil -lSceSysmodule -lSceSystemService -lScePigletv2VSH -lScePrecompiledShaders -lSceRtc -lSceUserService -lScePad -lSceAudioOut/" Makefile
             sed -i "s/^EXTRAFLAGS .*/EXTRAFLAGS  := -fexceptions -fcxx-exceptions -O2 -fno-math-errno -DBUILD_ID=$BUILD/" Makefile
