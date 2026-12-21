@@ -74,9 +74,14 @@ for obj in env.objects:
 
 if splash_img is None:
     splash_img = Image.new("RGBA", (1024, 512), (8, 8, 8, 255))
-splash_img.resize((1024, 512), Image.BILINEAR).save(os.path.join(out_dir, "splash.png"))
+sp_canvas = Image.new("RGBA", (1024, 512), (0, 0, 0, 255))
+sw, sh = splash_img.size
+scale = min(920 / max(sw,1), 420 / max(sh,1))
+nw, nh = int(sw * scale), int(sh * scale)
+sp_res = splash_img.resize((nw, nh), Image.BILINEAR)
+sp_canvas.paste(sp_res, ((1024 - nw)//2, (512 - nh)//2), sp_res)
 with open(os.path.join(out_dir, "splash.rgba"), "wb") as f:
-    f.write(splash_img.resize((1024, 512), Image.BILINEAR).tobytes())
+    f.write(sp_canvas.tobytes())
 
 # Build authentic Granny menu screens (1024x512 RGBA) using ORIGINAL MenuPRE1PS3 + button + UIarrow + WBX_GT__ font
 W, H = 1024, 512
@@ -103,8 +108,8 @@ def render_menu(sel, fname):
     img = Image.alpha_composite(img, ov)
     dr = ImageDraw.Draw(img)
     # Title in original Granny font
-    dr.text((74, 48), "Granny", font=f_title, fill=(0, 0, 0, 220))
-    dr.text((70, 44), "Granny", font=f_title, fill=(235, 228, 215, 255))
+    # removed dup title
+    # removed dup title
 
     labels = ["PLAY", "AUDIO: ON/OFF", "MODE: WALK/FLY"]
     for i, lbl in enumerate(labels):
@@ -116,7 +121,7 @@ def render_menu(sel, fname):
             dr.rectangle([70, y, 430, y+70], fill=(30, 15, 15, 210), outline=(180, 170, 160, 255), width=2)
         if i == sel:
             if arrow_img is not None:
-                a = arrow_img.resize((46, 46), Image.BILINEAR)
+                a = arrow_img.transpose(Image.FLIP_LEFT_RIGHT).resize((40, 40), Image.BILINEAR)
                 img.paste(a, (18, y + 14), a)
             else:
                 dr.text((28, y + 12), ">", font=f_btn, fill=(210, 40, 40, 255))
@@ -139,8 +144,11 @@ render_menu(2, "menu_2.rgba")
 day_img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
 ddr = ImageDraw.Draw(day_img)
 f_day = load_font(76)
-ddr.text((W//2 - 118, H//2 - 48), "Day 1", font=f_day, fill=(0,0,0,230))
-ddr.text((W//2 - 122, H//2 - 52), "Day 1", font=f_day, fill=(235, 228, 215, 255))
+bb = ddr.textbbox((0, 0), "Day 1", font=f_day)
+tw, th = bb[2] - bb[0], bb[3] - bb[1]
+dx, dy = (W - tw) // 2, (H - th) // 2
+ddr.text((dx + 3, dy + 3), "Day 1", font=f_day, fill=(0,0,0,230))
+ddr.text((dx, dy), "Day 1", font=f_day, fill=(235, 228, 215, 255))
 with open(os.path.join(out_dir, "day1.rgba"), "wb") as f:
     f.write(day_img.tobytes())
 print("HUD_OK day1.rgba", flush=True)

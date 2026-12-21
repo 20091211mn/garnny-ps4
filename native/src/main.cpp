@@ -315,7 +315,7 @@ int main(void) {
 
     int state = gSplashTex ? 0 : 1; // 0=SPLASH, 1=ORIGINAL MENU, 2=PLAY
     int splashFr = 0, menuSel = 0, dayBanner = 0, stepTimer = 0;
-    bool flyMode = false;
+    bool flyMode = gCols.empty();
     float cx=gSpawnX, cy=gSpawnY, cz=gSpawnZ, yaw=0.f, pitch=0.f, vy=0.f;
     float P[16]; m4persp(P, 1.1f, (float)OUT_W/(float)OUT_H, 0.1f, 600.f);
     glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
