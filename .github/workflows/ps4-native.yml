@@ -21,16 +21,14 @@ jobs:
       - name: Install deps
         run: |
           sudo apt-get update -y && sudo apt-get install -y clang lld jq unzip
-          pip install Pillow
+          pip install UnityPy Pillow
       - name: Download extracted Granny assets & pack first 3D meshes
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p /tmp/ga /tmp/ga_ext
-          gh run download 50641337918 -n granny-extracted-assets -D /tmp/ga --repo "${{ github.repository }}"
-          unzip -q /tmp/ga/granny-extracted-assets.zip -d /tmp/ga_ext
-          python tools/check_endian.py /tmp/ga_ext
-          python tools/pack_first_meshes.py /tmp/ga_ext native/src/granny_data.h
+          mkdir -p /tmp/raw
+          gh release download raw-assets -D /tmp/raw --repo "${{ github.repository }}"
+          python tools/pack_first_meshes.py /tmp/raw native/src/granny_data.h
       - name: Install libssl1.1
         run: |
           cd /tmp
