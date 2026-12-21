@@ -33,6 +33,7 @@ jobs:
           gh run download 50671402019 -n granny-audio-scenes -D /tmp/au --repo "${{ github.repository }}"
           unzip -q /tmp/au/granny-audio-scenes.zip -d /tmp/au_ext
           python tools/pack_audio_menu.py /tmp/raw /tmp/au_ext native/pic1.png "$GITHUB_WORKSPACE/menu_assets"
+          python tools/pack_colliders.py /tmp/raw "$GITHUB_WORKSPACE/menu_assets/colliders.bin"
       - name: Install libssl1.1
         run: |
           cd /tmp
