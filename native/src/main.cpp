@@ -17,6 +17,20 @@
 #include <orbis/UserService.h>
 #include <orbis/AudioOut.h>
 
+static const char* assetPath(const char* appPath) {
+    static char bufs[4][256];
+    static int bi = 0;
+    const char* prefix = "/app0/assets/";
+    if (strncmp(appPath, prefix, 13) == 0) {
+        char* buf = bufs[bi]; bi = (bi + 1) & 3;
+        snprintf(buf, 256, "/data/granny/%s", appPath + 13);
+        FILE* tf = fopen(buf, "rb");
+        if (tf) { fclose(tf); return buf; }
+    }
+    return appPath;
+}
+
+
 #define OUT_W 1920
 #define OUT_H 1080
 #define LOG_FILE "/data/granny_log.txt"
@@ -238,13 +252,13 @@ static bool initPiglet() {
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
     glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,2,2,0,GL_RGBA,GL_UNSIGNED_BYTE,defRgba);
 
-    gSplashTex  = loadRawTex("/app0/assets/splash.rgba", 1024, 512);
-    gMenuTex[0] = loadRawTex("/app0/assets/menu_0.rgba", 1024, 512);
-    gMenuTex[1] = loadRawTex("/app0/assets/menu_1.rgba", 1024, 512);
-    gMenuTex[2] = loadRawTex("/app0/assets/menu_2.rgba", 1024, 512);
-    gDayTex     = loadRawTex("/app0/assets/day1.rgba",   1024, 512);
-    loadSceneBin("/app0/assets/granny_scene.bin");
-    loadColliders("/app0/assets/colliders.bin");
+    gSplashTex  = loadRawTex(assetPath("/app0/assets/splash.rgba"), 1024, 512);
+    gMenuTex[0] = loadRawTex(assetPath("/app0/assets/menu_0.rgba"), 1024, 512);
+    gMenuTex[1] = loadRawTex(assetPath("/app0/assets/menu_1.rgba"), 1024, 512);
+    gMenuTex[2] = loadRawTex(assetPath("/app0/assets/menu_2.rgba"), 1024, 512);
+    gDayTex     = loadRawTex(assetPath("/app0/assets/day1.rgba"),   1024, 512);
+    loadSceneBin(assetPath("/app0/assets/granny_scene.bin"));
+    loadColliders(assetPath("/app0/assets/colliders.bin"));
     return true;
 }
 
@@ -304,10 +318,10 @@ int main(void) {
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_SYSTEM_SERVICE);
     sceSystemServiceHideSplashScreen();
 
-    loadPcm("/app0/assets/menu.pcm", gMenuPcm);
-    loadPcm("/app0/assets/ambient.pcm", gAmbPcm);
-    loadPcm("/app0/assets/step.pcm", gStepPcm);
-    loadPcm("/app0/assets/ui.pcm", gUiPcm);
+    loadPcm(assetPath("/app0/assets/menu.pcm"), gMenuPcm);
+    loadPcm(assetPath("/app0/assets/ambient.pcm"), gAmbPcm);
+    loadPcm(assetPath("/app0/assets/step.pcm"), gStepPcm);
+    loadPcm(assetPath("/app0/assets/ui.pcm"), gUiPcm);
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_AUDIOOUT);
     sceAudioOutInit();
     gAudioPort = sceAudioOutOpen(uid, ORBIS_AUDIO_OUT_PORT_TYPE_MAIN, 0, 256, 48000, ORBIS_AUDIO_OUT_PARAM_FORMAT_S16_STEREO);
