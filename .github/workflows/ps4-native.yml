@@ -28,7 +28,7 @@ jobs:
         run: |
           mkdir -p /tmp/raw
           gh release download raw-assets -D /tmp/raw --repo "${{ github.repository }}"
-          python tools/pack_first_meshes.py /tmp/raw native/src/granny_data.h
+          python tools/pack_house.py /tmp/raw "$GITHUB_WORKSPACE/granny_scene.bin"
       - name: Install libssl1.1
         run: |
           cd /tmp
@@ -62,7 +62,12 @@ jobs:
           rm -rf "$S/$N"; cp -r "$S/piglet" "$S/$N"
           rm -rf "$S/$N/piglet"; mkdir -p "$S/$N/$N"
           cp native/src/*.cpp "$S/$N/$N/"
-          cp native/src/*.h "$S/$N/$N/"
+          cp native/src/*.h "$S/$N/$N/" || true
+          mkdir -p "$S/$N/assets"
+          cp "$GITHUB_WORKSPACE/granny_scene.bin" "$S/$N/assets/granny_scene.bin"
+          echo "=== Checking pkg.gp4 / assets ==="
+          grep -n "create-gp4\|sce_sys\|assets" "$S/$N/Makefile" || true
+          sed -i 's|sce_sys/icon0.png|sce_sys/icon0.png assets/granny_scene.bin|' "$S/$N/Makefile" || true
           ( cd "$S/$N"
             sed -i "s/^LIBS .*/LIBS        := -lc -lkernel -lc++ -lSceShellCoreUtil -lSceSysmodule -lSceSystemService -lScePigletv2VSH -lScePrecompiledShaders -lSceRtc -lSceUserService -lScePad -lSceAudioOut/" Makefile
             sed -i "s/^EXTRAFLAGS .*/EXTRAFLAGS  := -fexceptions -fcxx-exceptions -O2 -fno-math-errno -DBUILD_ID=$BUILD/" Makefile

@@ -1,17 +1,18 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <stdarg.h>
 #include <string.h>
 #include <math.h>
 #include <string>
+#include <vector>
 #include <orbis/libkernel.h>
 #include <orbis/Pigletv2VSH.h>
 #include <orbis/SystemService.h>
 #include <orbis/Sysmodule.h>
 #include <orbis/Pad.h>
 #include <orbis/UserService.h>
-#include "granny_data.h"
 
 #define OUT_W 1920
 #define OUT_H 1080
@@ -46,10 +47,70 @@ static void m4rotY(float* m, float a) { m4id(m); float c=cosf(a),s=sinf(a); m[0]
 static void m4rotX(float* m, float a) { m4id(m); float c=cosf(a),s=sinf(a); m[5]=c; m[6]=s; m[9]=-s; m[10]=c; }
 static void m4trans(float* m, float x, float y, float z) { m4id(m); m[12]=x; m[13]=y; m[14]=z; }
 
+struct GpuMesh { GLuint vbo; int count; };
+struct SceneInst { int32_t meshIdx; int32_t texIdx; float model[16]; };
+
 static EGLDisplay gD=EGL_NO_DISPLAY; static EGLSurface gS=EGL_NO_SURFACE; static EGLContext gC=EGL_NO_CONTEXT;
-static GLuint gPg=0, gTex=0, gVBO[16]={0};
+static GLuint gPg=0, gDefaultTex=0;
 static GLint uVP=-1, uM=-1, uSam=-1, aPos=-1, aTex=-1;
 static int gPad=-1; static OrbisPadData gPd;
+static std::vector<GLuint> gTex;
+static std::vector<GpuMesh> gMeshes;
+static std::vector<SceneInst> gInst;
+static float gSpawnX=0.f, gSpawnY=2.f, gSpawnZ=5.f;
+
+static bool loadSceneBin(const char* path) {
+    FILE* fp = fopen(path, "rb");
+    if (!fp) { glog("cannot open %s", path); return false; }
+    char magic[4]; uint32_t nTex=0, nMesh=0, nInst=0;
+    if (fread(magic,1,4,fp)!=4 || memcmp(magic,"GHSE",4)!=0) { glog("bad magic"); fclose(fp); return false; }
+    fread(&nTex,4,1,fp); fread(&nMesh,4,1,fp); fread(&nInst,4,1,fp);
+    fread(&gSpawnX,4,1,fp); fread(&gSpawnY,4,1,fp); fread(&gSpawnZ,4,1,fp);
+    glog("scene header: tex=%u mesh=%u inst=%u spawn=(%.2f,%.2f,%.2f)", nTex, nMesh, nInst, gSpawnX, gSpawnY, gSpawnZ);
+
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    gTex.resize(nTex, 0);
+    std::vector<uint8_t> tbuf;
+    for (uint32_t i=0; i<nTex; i++) {
+        uint32_t tw=0, th=0; fread(&tw,4,1,fp); fread(&th,4,1,fp);
+        size_t nb = (size_t)tw * th * 4;
+        tbuf.resize(nb);
+        if (fread(tbuf.data(),1,nb,fp) != nb) { glog("tex EOF %u", i); break; }
+        GLuint id=0; glGenTextures(1,&id); glBindTexture(GL_TEXTURE_2D,id);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,(GLsizei)tw,(GLsizei)th,0,GL_RGBA,GL_UNSIGNED_BYTE,tbuf.data());
+        gTex[i]=id;
+    }
+    glog("uploaded %u textures err=0x%x", nTex, (unsigned)glGetError());
+
+    gMeshes.resize(nMesh, {0,0});
+    std::vector<float> vbuf;
+    for (uint32_t i=0; i<nMesh; i++) {
+        uint32_t vc=0; fread(&vc,4,1,fp);
+        size_t nf = (size_t)vc * 5;
+        vbuf.resize(nf);
+        if (fread(vbuf.data(),sizeof(float),nf,fp) != nf) { glog("mesh EOF %u", i); break; }
+        GLuint vb=0; glGenBuffers(1,&vb);
+        glBindBuffer(GL_ARRAY_BUFFER, vb);
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(nf*sizeof(float)), vbuf.data(), GL_STATIC_DRAW);
+        gMeshes[i] = {vb, (int)vc};
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glog("uploaded %u meshes err=0x%x", nMesh, (unsigned)glGetError());
+
+    gInst.resize(nInst);
+    for (uint32_t i=0; i<nInst; i++) {
+        fread(&gInst[i].meshIdx,4,1,fp);
+        fread(&gInst[i].texIdx,4,1,fp);
+        fread(gInst[i].model,sizeof(float),16,fp);
+    }
+    fclose(fp);
+    glog("loaded %u instances", nInst);
+    return nInst > 0;
+}
 
 static bool initPiglet() {
     int mret=0; const char* rw=sceKernelGetFsSandboxRandomWord();
@@ -59,7 +120,7 @@ static bool initPiglet() {
     OrbisPglConfig c; memset(&c,0,sizeof(c)); c.size=sizeof(c);
     c.flags=ORBIS_PGL_FLAGS_USE_COMPOSITE_EXT|ORBIS_PGL_FLAGS_USE_FLEXIBLE_MEMORY|0x60; c.processOrder=1;
     c.systemSharedMemorySize=250*1024*1024; c.videoSharedMemorySize=512*1024*1024; c.maxMappedFlexibleMemory=170*1024*1024;
-    c.drawCommandBufferSize=1*1024*1024; c.lcueResourceBufferSize=1*1024*1024;
+    c.drawCommandBufferSize=4*1024*1024; c.lcueResourceBufferSize=4*1024*1024;
     c.dbgPosCmd_0x40=OUT_W; c.dbgPosCmd_0x44=OUT_H; c.unk_0x5C=2;
     if (!scePigletSetConfigurationVSH(&c)) return false;
     OrbisPglWindow w={0,OUT_W,OUT_H};
@@ -85,80 +146,87 @@ static bool initPiglet() {
     for (int i=0;i<nu;i++){ char nm[64]; GLsizei l=0; GLint sz=0; GLenum ty=0; glGetActiveUniform(gPg,i,64,&l,&sz,&ty,nm); if(ty==0x8B5E) uSam=glGetUniformLocation(gPg,nm); }
     uVP=glGetUniformLocation(gPg,"uVPMatrix"); uM=glGetUniformLocation(gPg,"uMMatrix");
     aPos=glGetAttribLocation(gPg,"aPosition"); aTex=glGetAttribLocation(gPg,"aTextureCoord");
-    glog("3D shader link=%d uVP=%d uM=%d uSam=%d aPos=%d aTex=%d",(int)ok,uVP,uM,uSam,aPos,aTex);
+    glog("shader link=%d uVP=%d uM=%d uSam=%d aPos=%d aTex=%d",(int)ok,uVP,uM,uSam,aPos,aTex);
     if (!ok || uVP<0 || aPos<0 || aTex<0) return false;
 
-    glGenTextures(1,&gTex); glBindTexture(GL_TEXTURE_2D,gTex);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
-    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,GR_TEX_W,GR_TEX_H,0,GL_RGBA,GL_UNSIGNED_BYTE,GR_TEX_RGBA);
-    glog("texture uploaded err=0x%x", (unsigned)glGetError());
+    uint8_t defRgba[16] = {180,170,160,255, 180,170,160,255, 180,170,160,255, 180,170,160,255};
+    glGenTextures(1,&gDefaultTex); glBindTexture(GL_TEXTURE_2D,gDefaultTex);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,2,2,0,GL_RGBA,GL_UNSIGNED_BYTE,defRgba);
 
-    int n = GR_MESH_COUNT < 16 ? GR_MESH_COUNT : 16;
-    glGenBuffers(n, gVBO);
-    for (int i=0; i<n; i++) {
-        glBindBuffer(GL_ARRAY_BUFFER, gVBO[i]);
-        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)GR_MESHES[i].count * 5 * sizeof(float), GR_MESHES[i].data, GL_STATIC_DRAW);
-        glog("VBO[%d] %s verts=%d err=0x%x", i, GR_MESHES[i].name, GR_MESHES[i].count, (unsigned)glGetError());
+    if (!loadSceneBin("/app0/assets/granny_scene.bin")) {
+        loadSceneBin("/data/granny_scene.bin");
     }
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
     return true;
 }
 
 int main(void) {
     remove(LOG_FILE);
-    glog("=== Granny PS4 3D VBO Viewer (Meshes: %d) ===", GR_MESH_COUNT);
+    glog("=== Granny PS4 House Explorer (level1) ===");
     if (!initPiglet()) { glog("init failed"); for(;;) sceKernelUsleep(100000); }
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE);
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_PAD);
     OrbisUserServiceInitializeParams up; up.priority=ORBIS_KERNEL_PRIO_FIFO_LOWEST; sceUserServiceInitialize(&up); scePadInit();
     OrbisUserServiceUserId uid=ORBIS_USER_SERVICE_USER_ID_SYSTEM; sceUserServiceGetInitialUser(&uid);
     gPad=scePadOpen(uid,ORBIS_PAD_PORT_TYPE_STANDARD,0,NULL);
-    glog("pad=%d", gPad);
-    glog("loading SYS_SERVICE"); sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_SYSTEM_SERVICE); glog("hide splash"); sceSystemServiceHideSplashScreen(); glog("splash hidden");
+    sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_SYSTEM_SERVICE);
+    sceSystemServiceHideSplashScreen();
 
-    float cx=0.f, cy=0.f, cz=4.5f, yaw=0.f, pitch=0.f, spin=0.f;
-    int cur=0, frames=0; uint32_t prevBtn=0;
-    float P[16]; m4persp(P, 1.05f, (float)OUT_W/(float)OUT_H, 0.1f, 200.f);
+    float cx=gSpawnX, cy=gSpawnY, cz=gSpawnZ, yaw=0.f, pitch=0.f;
+    float P[16]; m4persp(P, 1.1f, (float)OUT_W/(float)OUT_H, 0.1f, 600.f);
     glEnable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE);
 
+    int frames=0; uint32_t prevBtn=0; bool fast=false;
     for (;;) {
-        memset(&gPd,0,sizeof(gPd)); int pr=(gPad>=0)?scePadReadState(gPad,&gPd):-1; if (frames==0) glog("padRead=%d",pr); if (pr==0) { if (gPd.buttons && gPd.buttons!=prevBtn) glog("btn=0x%x",(unsigned)gPd.buttons);
+        memset(&gPd,0,sizeof(gPd));
+        if (gPad>=0 && scePadReadState(gPad,&gPd)==0) {
             float lx=((int)gPd.leftStick.x-128)/127.f, ly=((int)gPd.leftStick.y-128)/127.f;
             float rx=((int)gPd.rightStick.x-128)/127.f, ry=((int)gPd.rightStick.y-128)/127.f;
             if (fabsf(lx)<0.12f) lx=0; if (fabsf(ly)<0.12f) ly=0;
             if (fabsf(rx)<0.12f) rx=0; if (fabsf(ry)<0.12f) ry=0;
-            yaw += rx*0.04f; pitch += ry*0.03f;
-            cx += lx*0.08f; cz += ly*0.08f;
+            yaw += rx*0.035f; pitch += ry*0.028f;
+            if (pitch > 1.4f) pitch = 1.4f;
+            if (pitch < -1.4f) pitch = -1.4f;
             uint32_t b=gPd.buttons, edge=b&~prevBtn; prevBtn=b;
-            if ((edge & ORBIS_PAD_BUTTON_R1) && GR_MESH_COUNT>0) { cur=(cur+1)%GR_MESH_COUNT; glog("mesh %d: %s",cur,GR_MESHES[cur].name); }
-            if ((edge & ORBIS_PAD_BUTTON_L1) && GR_MESH_COUNT>0) { cur=(cur+GR_MESH_COUNT-1)%GR_MESH_COUNT; glog("mesh %d: %s",cur,GR_MESHES[cur].name); }
-            if (edge & ORBIS_PAD_BUTTON_CROSS) { cx=0; cy=0; cz=4.5f; yaw=0; pitch=0; }
+            if (edge & ORBIS_PAD_BUTTON_OPTIONS) fast = !fast;
+            float spd = fast ? 0.65f : 0.22f;
+            float sy=sinf(yaw), cyaw=cosf(yaw);
+            // Forward/back (ly) and strafe (lx) in camera look direction
+            cx += (-ly * sy + lx * cyaw) * spd;
+            cz += ( ly * cyaw + lx * sy) * spd;
+            if (b & ORBIS_PAD_BUTTON_R1) cy += spd;
+            if (b & ORBIS_PAD_BUTTON_L1) cy -= spd;
+            if (edge & ORBIS_PAD_BUTTON_CROSS) { cx=gSpawnX; cy=gSpawnY; cz=gSpawnZ; yaw=0; pitch=0; }
         }
-        spin += 0.01f;
-        float T[16], RX[16], RY[16], V[16], VP[16], M[16];
+
+        float T[16], RX[16], RY[16], V[16], VP[16];
         m4trans(T,-cx,-cy,-cz); m4rotX(RX,pitch); m4rotY(RY,yaw);
         m4mul(RX,RY,V); m4mul(V,T,V); m4mul(P,V,VP);
-        m4rotY(M,spin);
 
-        glClearColor(0.08f, 0.03f, 0.05f, 1.f);
+        glClearColor(0.05f, 0.05f, 0.08f, 1.f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glUseProgram(gPg);
         glUniformMatrix4fv(uVP,1,GL_FALSE,VP);
-        if (uM>=0) glUniformMatrix4fv(uM,1,GL_FALSE,M);
-        glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D,gTex);
+        glActiveTexture(GL_TEXTURE0);
         if (uSam>=0) glUniform1i(uSam,0);
 
-        if (GR_MESH_COUNT > 0) {
-            glBindBuffer(GL_ARRAY_BUFFER, gVBO[cur]);
-            glEnableVertexAttribArray(aPos);
-            glEnableVertexAttribArray(aTex);
+        glEnableVertexAttribArray(aPos);
+        glEnableVertexAttribArray(aTex);
+
+        GLuint lastTex = 0;
+        for (size_t i=0; i<gInst.size(); i++) {
+            const SceneInst& in = gInst[i];
+            if (in.meshIdx < 0 || (size_t)in.meshIdx >= gMeshes.size()) continue;
+            const GpuMesh& m = gMeshes[in.meshIdx];
+            if (!m.vbo || m.count <= 0) continue;
+            GLuint tex = (in.texIdx >= 0 && (size_t)in.texIdx < gTex.size() && gTex[in.texIdx]) ? gTex[in.texIdx] : gDefaultTex;
+            if (tex != lastTex) { glBindTexture(GL_TEXTURE_2D, tex); lastTex = tex; }
+            if (uM>=0) glUniformMatrix4fv(uM,1,GL_FALSE,in.model);
+            glBindBuffer(GL_ARRAY_BUFFER, m.vbo);
             glVertexAttribPointer(aPos,3,GL_FLOAT,GL_FALSE,5*sizeof(float),(const void*)0);
             glVertexAttribPointer(aTex,2,GL_FLOAT,GL_FALSE,5*sizeof(float),(const void*)(3*sizeof(float)));
-            if(frames==0) glog("calling glDrawArrays %d", GR_MESHES[cur].count); glDrawArrays(GL_TRIANGLES,0,GR_MESHES[cur].count); if(frames==0) glog("glDrawArrays returned");
+            glDrawArrays(GL_TRIANGLES,0,m.count);
         }
         if (frames < 3) glog("frame %d draw err=0x%x", frames, (unsigned)glGetError());
         EGLBoolean sr = eglSwapBuffers(gD,gS);
