@@ -1,3 +1,4 @@
+#include <sys/stat.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -151,6 +152,134 @@ static bool hitWall(float x, float y, float z, float rad) {
     return false;
 }
 
+
+struct ColTri { float ax,ay,az, bx,by,bz, cx,cy,cz; };
+struct InstCol { float x0,y0,z0,x1,y1,z1; uint32_t fStart, fCount, wStart, wCount; };
+static std::vector<ColTri> gFloorTris;
+static std::vector<ColTri> gWallTris;
+static std::vector<InstCol> gInstCols;
+
+static void buildMeshColliders(const std::vector<std::vector<float>>& meshVerts) {
+    gFloorTris.clear(); gWallTris.clear(); gInstCols.clear();
+    gInstCols.reserve(gInst.size());
+    for (size_t k = 0; k < gInst.size(); k++) {
+        const SceneInst& in = gInst[k];
+        if (in.meshIdx < 0 || (size_t)in.meshIdx >= meshVerts.size()) continue;
+        const std::vector<float>& vb = meshVerts[in.meshIdx];
+        const float* m = in.model;
+        size_t vc = vb.size() / 5;
+        if (vc < 3) continue;
+        InstCol ic;
+        ic.x0=ic.y0=ic.z0=1e9f; ic.x1=ic.y1=ic.z1=-1e9f;
+        ic.fStart=(uint32_t)gFloorTris.size(); ic.fCount=0;
+        ic.wStart=(uint32_t)gWallTris.size();  ic.wCount=0;
+        for (size_t t = 0; t + 2 < vc; t += 3) {
+            float p[3][3];
+            for (int v = 0; v < 3; v++) {
+                float x = vb[(t+v)*5+0], y = vb[(t+v)*5+1], z = vb[(t+v)*5+2];
+                float wx = m[0]*x + m[4]*y + m[8]*z  + m[12];
+                float wy = m[1]*x + m[5]*y + m[9]*z  + m[13];
+                float wz = m[2]*x + m[6]*y + m[10]*z + m[14];
+                p[v][0]=wx; p[v][1]=wy; p[v][2]=wz;
+                if (wx<ic.x0) ic.x0=wx; if (wx>ic.x1) ic.x1=wx;
+                if (wy<ic.y0) ic.y0=wy; if (wy>ic.y1) ic.y1=wy;
+                if (wz<ic.z0) ic.z0=wz; if (wz>ic.z1) ic.z1=wz;
+            }
+            float ux=p[1][0]-p[0][0], uy=p[1][1]-p[0][1], uz=p[1][2]-p[0][2];
+            float vx=p[2][0]-p[0][0], vy=p[2][1]-p[0][1], vz=p[2][2]-p[0][2];
+            float nx=uy*vz-uz*vy, ny=uz*vx-ux*vz, nz=ux*vy-uy*vx;
+            float len = sqrtf(nx*nx + ny*ny + nz*nz);
+            if (len < 1e-5f) continue;
+            float any = fabsf(ny) / len;
+            ColTri ct = {p[0][0],p[0][1],p[0][2], p[1][0],p[1][1],p[1][2], p[2][0],p[2][1],p[2][2]};
+            if (any > 0.50f) { gFloorTris.push_back(ct); ic.fCount++; }
+            else if (any < 0.45f) { gWallTris.push_back(ct); ic.wCount++; }
+        }
+        if (ic.fCount > 0 || ic.wCount > 0) gInstCols.push_back(ic);
+    }
+    glog("col_tris floor=%u wall=%u inst=%u spawn=(%.2f,%.2f,%.2f)",
+         (unsigned)gFloorTris.size(), (unsigned)gWallTris.size(), (unsigned)gInstCols.size(),
+         gSpawnX, gSpawnY, gSpawnZ);
+}
+
+static bool findFloorY(float x, float feetY, float z, float& outY) {
+    bool found = false;
+    float bestY = -1e9f;
+    float maxY = feetY + 0.65f;
+    float minY = feetY - 4.0f;
+    for (size_t i = 0; i < gInstCols.size(); i++) {
+        const InstCol& ic = gInstCols[i];
+        if (!ic.fCount) continue;
+        if (x < ic.x0-0.05f || x > ic.x1+0.05f || z < ic.z0-0.05f || z > ic.z1+0.05f) continue;
+        if (ic.y0 > maxY || ic.y1 < minY) continue;
+        for (uint32_t j = 0; j < ic.fCount; j++) {
+            const ColTri& t = gFloorTris[ic.fStart + j];
+            float v0x=t.cx-t.ax, v0z=t.cz-t.az;
+            float v1x=t.bx-t.ax, v1z=t.bz-t.az;
+            float v2x=x-t.ax,    v2z=z-t.az;
+            float d00=v0x*v0x+v0z*v0z, d01=v0x*v1x+v0z*v1z, d11=v1x*v1x+v1z*v1z;
+            float d20=v2x*v0x+v2z*v0z, d21=v2x*v1x+v2z*v1z;
+            float denom = d00*d11 - d01*d01;
+            if (fabsf(denom) < 1e-6f) continue;
+            float inv = 1.0f / denom;
+            float u = (d11*d20 - d01*d21) * inv;
+            float v = (d00*d21 - d01*d20) * inv;
+            if (u >= -0.02f && v >= -0.02f && (u + v) <= 1.02f) {
+                float ty = t.ay + u*(t.cy-t.ay) + v*(t.by-t.ay);
+                if (ty <= maxY && ty >= minY && ty > bestY) { bestY = ty; found = true; }
+            }
+        }
+    }
+    if (found) outY = bestY;
+    return found;
+}
+
+static float segDistSq2D(float px, float pz, float ax, float az, float bx, float bz) {
+    float vx=bx-ax, vz=bz-az;
+    float l2=vx*vx+vz*vz;
+    if (l2 < 1e-8f) { float dx=px-ax, dz=pz-az; return dx*dx+dz*dz; }
+    float t=((px-ax)*vx+(pz-az)*vz)/l2;
+    if (t<0.f) t=0.f; else if (t>1.f) t=1.f;
+    float cx=ax+t*vx, cz=az+t*vz;
+    float dx=px-cx, dz=pz-cz;
+    return dx*dx+dz*dz;
+}
+
+static bool hitWallTris(float x, float feetY, float z, float rad) {
+    float r2 = rad * rad;
+    float yLo = feetY + 0.35f, yHi = feetY + 1.35f;
+    float ySlice[2] = { feetY + 0.55f, feetY + 1.05f };
+    for (size_t i = 0; i < gInstCols.size(); i++) {
+        const InstCol& ic = gInstCols[i];
+        if (!ic.wCount) continue;
+        if (x+rad < ic.x0 || x-rad > ic.x1 || z+rad < ic.z0 || z-rad > ic.z1) continue;
+        if (ic.y1 < yLo || ic.y0 > yHi) continue;
+        for (uint32_t j = 0; j < ic.wCount; j++) {
+            const ColTri& t = gWallTris[ic.wStart + j];
+            float p[3][3] = {{t.ax,t.ay,t.az},{t.bx,t.by,t.bz},{t.cx,t.cy,t.cz}};
+            for (int si = 0; si < 2; si++) {
+                float ys = ySlice[si];
+                float ix[2], iz[2]; int nc = 0;
+                for (int e = 0; e < 3 && nc < 2; e++) {
+                    int e2 = (e + 1) % 3;
+                    float y1 = p[e][1], y2 = p[e2][1];
+                    if ((y1 <= ys && y2 >= ys) || (y2 <= ys && y1 >= ys)) {
+                        float dy = y2 - y1;
+                        if (fabsf(dy) < 1e-6f) continue;
+                        float s = (ys - y1) / dy;
+                        ix[nc] = p[e][0] + s*(p[e2][0] - p[e][0]);
+                        iz[nc] = p[e][2] + s*(p[e2][2] - p[e][2]);
+                        nc++;
+                    }
+                }
+                if (nc == 2 && segDistSq2D(x, z, ix[0], iz[0], ix[1], iz[1]) < r2)
+                    return true;
+            }
+        }
+    }
+    return false;
+}
+
 static bool loadSceneBin(const char* path) {
     FILE* fp = fopen(path, "rb"); if (!fp) return false;
     char magic[4]; uint32_t nTex=0, nMesh=0, nInst=0;
@@ -171,14 +300,15 @@ static bool loadSceneBin(const char* path) {
         glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,(GLsizei)tw,(GLsizei)th,0,GL_RGBA,GL_UNSIGNED_BYTE,tbuf.data());
         gTex[i]=id;
     }
-    gMeshes.resize(nMesh, {0,0}); std::vector<float> vbuf;
+    gMeshes.resize(nMesh, {0,0});
+    std::vector<std::vector<float>> cpuMeshes(nMesh);
     for (uint32_t i=0; i<nMesh; i++) {
         uint32_t vc=0; fread(&vc,4,1,fp);
-        size_t nf = (size_t)vc * 5; vbuf.resize(nf);
-        if (fread(vbuf.data(),sizeof(float),nf,fp) != nf) break;
+        size_t nf = (size_t)vc * 5; cpuMeshes[i].resize(nf);
+        if (fread(cpuMeshes[i].data(),sizeof(float),nf,fp) != nf) break;
         GLuint vb=0; glGenBuffers(1,&vb);
         glBindBuffer(GL_ARRAY_BUFFER, vb);
-        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(nf*sizeof(float)), vbuf.data(), GL_STATIC_DRAW);
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(nf*sizeof(float)), cpuMeshes[i].data(), GL_STATIC_DRAW);
         gMeshes[i] = {vb, (int)vc};
     }
     glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -189,6 +319,7 @@ static bool loadSceneBin(const char* path) {
         fread(gInst[i].model,sizeof(float),16,fp);
     }
     fclose(fp);
+    buildMeshColliders(cpuMeshes);
     glog("scene tex=%u mesh=%u inst=%u", nTex, nMesh, nInst);
     return nInst > 0;
 }
@@ -307,6 +438,7 @@ static void drawHouse3D(float cx, float cy, float cz, float yaw, float pitch, co
 }
 
 int main(void) {
+    mkdir("/data/granny", 0777);
     remove(LOG_FILE);
     glog("=== Granny PS4 (Original UI + WBX_GT__ Font + Audio + Colliders) ===");
     if (!initPiglet()) { glog("init failed"); for(;;) sceKernelUsleep(100000); }
@@ -382,13 +514,21 @@ int main(void) {
                 if (b & ORBIS_PAD_BUTTON_R1) cy += spd;
                 if (b & ORBIS_PAD_BUTTON_L1) cy -= spd;
             } else {
-                if (!hitWall(cx + dx, cy, cz, 0.35f)) cx += dx;
-                if (!hitWall(cx, cy, cz + dz, 0.35f)) cz += dz;
-                if (edge & ORBIS_PAD_BUTTON_R1) vy = 0.25f;
-                vy -= 0.015f; if (vy < -0.5f) vy = -0.5f;
-                if (!hitWall(cx, cy + vy, cz, 0.3f)) cy += vy;
-                else vy = 0.f;
-                if (cy < -15.f) { cx=gSpawnX; cy=gSpawnY; cz=gSpawnZ; vy=0.f; }
+                const float EYE_H = 1.45f;
+                float feetY = cy - EYE_H;
+                if (!hitWallTris(cx + dx, feetY, cz, 0.35f)) cx += dx;
+                if (!hitWallTris(cx, feetY, cz + dz, 0.35f)) cz += dz;
+                float floorY = 0.f;
+                bool hasFloor = findFloorY(cx, feetY, cz, floorY);
+                if (hasFloor) {
+                    if ((edge & ORBIS_PAD_BUTTON_R1) && fabsf(feetY - floorY) < 0.20f) vy = 0.22f;
+                    vy -= 0.016f; if (vy < -0.4f) vy = -0.4f;
+                    cy += vy;
+                    if (cy - EYE_H <= floorY) { cy = floorY + EYE_H; vy = 0.f; }
+                } else {
+                    vy = 0.f;
+                    if (cy < gSpawnY - 3.0f) { cx=gSpawnX; cy=gSpawnY; cz=gSpawnZ; }
+                }
                 if (fabsf(lx) > 0.2f || fabsf(ly) > 0.2f) {
                     if (++stepTimer > 22) { gSfxTrig.store(1); stepTimer = 0; }
                 }
