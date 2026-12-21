@@ -1,0 +1,23 @@
+name: Save Original Menu UI Preview PNGs
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install UnityPy Pillow
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/raw /tmp/ui_prev
+          gh release download raw-assets -D /tmp/raw --repo "${{ github.repository }}"
+          python tools/preview_ui.py /tmp/raw /tmp/ui_prev
+      - uses: actions/upload-artifact@v4
+        with:
+          name: granny-ui-preview
+          path: /tmp/ui_prev/*.png
