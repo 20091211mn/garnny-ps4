@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['native/**', 'tools/pack_house.py', '.github/workflows/ps4-native.yml']
+    paths: ['native/**', 'tools/pack_house.py', 'tools/pack_audio_menu.py', 'tools/pack_colliders.py', '.github/workflows/ps4-native.yml']
 permissions:
   contents: write
   actions: read
@@ -22,14 +22,13 @@ jobs:
         run: |
           sudo apt-get update -y && sudo apt-get install -y clang lld jq unzip ffmpeg
           pip install UnityPy Pillow
-      - name: Download extracted Granny assets & pack first 3D meshes
+      - name: Download Granny raw assets & pack house + original UI + audio + colliders
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p /tmp/raw
+          mkdir -p /tmp/raw /tmp/au /tmp/au_ext "$GITHUB_WORKSPACE/menu_assets"
           gh release download raw-assets -D /tmp/raw --repo "${{ github.repository }}"
           python tools/pack_house.py /tmp/raw "$GITHUB_WORKSPACE/granny_scene.bin"
-          mkdir -p /tmp/au /tmp/au_ext /tmp/menu_out
           gh run download 50671402019 -n granny-audio-scenes -D /tmp/au --repo "${{ github.repository }}"
           unzip -q /tmp/au/granny-audio-scenes.zip -d /tmp/au_ext
           python tools/pack_audio_menu.py /tmp/raw /tmp/au_ext native/pic1.png "$GITHUB_WORKSPACE/menu_assets"
@@ -46,7 +45,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           URL=""
-          for i in 1 2 3 4 5; do
+          for i in 1 2 3; do
             URL=$(curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" https://api.github.com/repos/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/latest | jq -r '[(.assets // [])[] | select(.name|test("linux|toolchain";"i"))][0].browser_download_url // empty')
             [ -n "$URL" ] && break
             sleep 8
@@ -65,27 +64,20 @@ jobs:
             cp -r /tmp/oo-src/samples/piglet "$S/piglet"
           fi
           rm -rf "$S/$N"; cp -r "$S/piglet" "$S/$N"
-          rm -rf "$S/$N/piglet"; mkdir -p "$S/$N/$N"
+          rm -rf "$S/$N/piglet"; mkdir -p "$S/$N/$N" "$S/$N/assets"
           cp native/src/*.cpp "$S/$N/$N/"
-          cp native/src/*.h "$S/$N/$N/" || true
-          mkdir -p "$S/$N/assets"
-          cp "$GITHUB_WORKSPACE/granny_scene.bin" "$S/$N/assets/granny_scene.bin"$GITHUB_WORKSPACE/menu_assets/"* "$S/$N/assets/"
-          echo "=== Copying all assets ==="
-          grep -n "create-gp4\|sce_sys\|assets" "$S/$N/Makefile" || true
-          sed -i 's|sce_sys/icon0.png|sce_sys/icon0.png assets/granny_scene.bin assets/menu.pcm assets/ambient.pcm assets/step.pcm assets/ui.pcm assets/splash.rgba assets/menu_0.rgba assets/menu_1.rgba assets/menu_2.rgba assets/day1.rgba assets/colliders.bin|' "$S/$N/Makefile" || true
+          cp "$GITHUB_WORKSPACE/granny_scene.bin" "$S/$N/assets/granny_scene.bin"
+          cp "$GITHUB_WORKSPACE/menu_assets/"* "$S/$N/assets/"
+          FILES="assets/granny_scene.bin assets/menu.pcm assets/ambient.pcm assets/step.pcm assets/ui.pcm assets/splash.rgba assets/menu_0.rgba assets/menu_1.rgba assets/menu_2.rgba assets/day1.rgba assets/colliders.bin"
           ( cd "$S/$N"
             sed -i "s/^LIBS .*/LIBS        := -lc -lkernel -lc++ -lSceShellCoreUtil -lSceSysmodule -lSceSystemService -lScePigletv2VSH -lScePrecompiledShaders -lSceRtc -lSceUserService -lScePad -lSceAudioOut/" Makefile
             sed -i "s/^EXTRAFLAGS .*/EXTRAFLAGS  := -fexceptions -fcxx-exceptions -O2 -fno-math-errno -DBUILD_ID=$BUILD/" Makefile
             sed -i "s/^VERSION .*/VERSION     := $VER/; s/^TITLE .*/TITLE       := Granny PS4/; s/^TITLE_ID .*/TITLE_ID    := BREW00791/; s/^CONTENT_ID .*/CONTENT_ID  := IV0000-BREW00791_00-GRANNYPS40000000/" Makefile
+            sed -i "s|sce_sys/icon0.png|sce_sys/icon0.png $FILES|" Makefile
             [ -f "$GITHUB_WORKSPACE/native/icon0.png" ] && cp "$GITHUB_WORKSPACE/native/icon0.png" sce_sys/icon0.png || true
             [ -f "$GITHUB_WORKSPACE/native/pic1.png" ] && cp "$GITHUB_WORKSPACE/native/pic1.png" sce_sys/pic1.png || true
             make
-            cp ./*.pkg "$GITHUB_WORKSPACE/GrannyPS4.pkg"; true )
-      - uses: actions/upload-artifact@v4
-        with:
-          name: GrannyPS4-pkg
-          path: |
-            GrannyPS4.pkg
+            cp ./*.pkg "$GITHUB_WORKSPACE/GrannyPS4.pkg" )
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: granny-ps4-latest
