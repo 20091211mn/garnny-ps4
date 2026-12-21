@@ -16,70 +16,78 @@ def fix_vec(vals):
         return vals, False
     return [bswap_f(v) for v in vals], True
 
-drawables = []
-tex_matched = 0
-comp_types = {}
+counts = {}
+go_names = {}
+transforms = {}
+mesh_filters = {}
+mesh_renderers = {}
+errors = []
 
 for obj in env.objects:
     af = str(getattr(obj.assets_file, "name", "") or "")
-    if obj.type.name == "GameObject" and "level1" in af.lower():
-        try:
-            go = obj.read(check_read=False)
-            gname = getattr(go, "m_Name", "") or ""
-            pos = None
-            scale = None
-            swapped_pos = False
-            mesh_name = ""
-            tex_name = ""
-            for pair in getattr(go, "m_Component", []):
-                pptr = pair[1] if isinstance(pair, (tuple, list)) and len(pair) >= 2 else getattr(pair, "component", pair)
+    if "level1" not in af.lower():
+        continue
+    tn = obj.type.name
+    counts[tn] = counts.get(tn, 0) + 1
+    try:
+        d = obj.read(check_read=False)
+        if tn == "GameObject":
+            go_names[obj.path_id] = getattr(d, "m_Name", "") or ""
+        elif tn == "Transform":
+            gpid = d.m_GameObject.path_id
+            lp = d.m_LocalPosition
+            ls = d.m_LocalScale
+            pos, sw = fix_vec([float(lp.x), float(lp.y), float(lp.z)])
+            sc, _ = fix_vec([float(ls.x), float(ls.y), float(ls.z)])
+            transforms[gpid] = (pos, sc, sw, d.m_Father.path_id if hasattr(d, "m_Father") else 0)
+        elif tn == "MeshFilter":
+            gpid = d.m_GameObject.path_id
+            if getattr(d.m_Mesh, "path_id", 0) != 0:
                 try:
-                    c = pptr.read(check_read=False)
+                    m = d.m_Mesh.read()
+                    mesh_filters[gpid] = getattr(m, "m_Name", "") or ""
                 except Exception:
-                    continue
-                cn = type(c).__name__
-                comp_types[cn] = comp_types.get(cn, 0) + 1
-                if hasattr(c, "m_LocalPosition"):
-                    lp = c.m_LocalPosition
-                    pos, swapped_pos = fix_vec([float(lp.x), float(lp.y), float(lp.z)])
-                    ls = c.m_LocalScale
-                    scale, _ = fix_vec([float(ls.x), float(ls.y), float(ls.z)])
-                elif hasattr(c, "m_Mesh") and getattr(c.m_Mesh, "path_id", 0) != 0:
-                    try:
-                        m = c.m_Mesh.read(check_read=False)
-                        mesh_name = getattr(m, "m_Name", "") or ""
-                    except Exception:
-                        pass
-                elif hasattr(c, "m_Materials") and c.m_Materials:
-                    try:
-                        mat = c.m_Materials[0].read(check_read=False)
-                        sp = getattr(mat, "m_SavedProperties", None)
-                        if sp:
-                            for k, v in getattr(sp, "m_TexEnvs", []):
-                                if k == "_MainTex" and getattr(v, "m_Texture", None) and v.m_Texture.path_id != 0:
-                                    t = v.m_Texture.read(check_read=False)
-                                    tex_name = getattr(t, "m_Name", "") or ""
-                                    break
-                    except Exception:
-                        pass
-            if mesh_name:
-                if tex_name:
-                    tex_matched += 1
-                drawables.append({
-                    "go": gname, "mesh": mesh_name, "tex": tex_name,
-                    "pos": [round(x, 2) for x in pos] if pos else None,
-                    "swapped": swapped_pos,
-                    "scale": [round(x, 2) for x in scale] if scale else None,
-                })
-        except Exception:
-            pass
+                    mesh_filters[gpid] = f"pid:{d.m_Mesh.path_id}"
+        elif tn == "MeshRenderer":
+            gpid = d.m_GameObject.path_id
+            if d.m_Materials:
+                try:
+                    mat = d.m_Materials[0].read()
+                    tex_name = ""
+                    sp = getattr(mat, "m_SavedProperties", None)
+                    if sp:
+                        for k, v in getattr(sp, "m_TexEnvs", []):
+                            if k == "_MainTex" and getattr(v, "m_Texture", None) and v.m_Texture.path_id != 0:
+                                t = v.m_Texture.read()
+                                tex_name = getattr(t, "m_Name", "") or ""
+                                break
+                    mesh_renderers[gpid] = tex_name or getattr(mat, "m_Name", "")
+                except Exception as e:
+                    mesh_renderers[gpid] = f"err:{e}"
+    except Exception as e:
+        if len(errors) < 5:
+            errors.append(f"{tn}: {e}")
+
+drawables = []
+for gpid, mname in mesh_filters.items():
+    t = transforms.get(gpid)
+    drawables.append({
+        "go": go_names.get(gpid, ""),
+        "mesh": mname,
+        "tex": mesh_renderers.get(gpid, ""),
+        "pos": [round(x, 2) for x in t[0]] if t else None,
+        "swapped": t[2] if t else None,
+    })
 
 out = {
-    "level1_drawables": len(drawables),
-    "tex_matched": tex_matched,
-    "comp_types": dict(sorted(comp_types.items(), key=lambda x: -x[1])[:10]),
+    "level1_type_counts": counts,
+    "transforms": len(transforms),
+    "mesh_filters": len(mesh_filters),
+    "mesh_renderers": len(mesh_renderers),
+    "drawables": len(drawables),
     "unique_meshes": len(set(d["mesh"] for d in drawables)),
     "unique_tex": len(set(d["tex"] for d in drawables if d["tex"])),
+    "errors": errors,
     "samples": drawables[:15],
 }
 print("LEVEL1_JSON=" + json.dumps(out, indent=2), flush=True)
