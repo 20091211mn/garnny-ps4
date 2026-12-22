@@ -1,0 +1,57 @@
+name: Dump Real Granny Params from level1
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/dump-params.yml"
+jobs:
+  dump:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install UnityPy
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download raw-assets --repo ${{ github.repository }} -p "level1" -p "globalgamemanagers*" -p "sharedassets1.assets" -D /tmp/raw
+          python3 - << 'PY'
+          import json, UnityPy
+          env = UnityPy.load("/tmp/raw")
+          targets = {
+              "CleanFPSController", "FirstPersonCharacter", "FirstPersonHeadBob",
+              "FirstPersonFootsteps", "SceneStartSequence", "HidingSpot",
+              "MouseRotator", "GrannyAI", "DoorController", "DrawerInteract"
+          }
+          found = {}
+          for obj in env.objects:
+              if obj.type.name != "MonoBehaviour":
+                  continue
+              try:
+                  tree = obj.read_typetree()
+              except Exception:
+                  continue
+              if not isinstance(tree, dict):
+                  continue
+              # Try reading script name
+              sname = ""
+              try:
+                  sc = obj.read().m_Script.read()
+                  sname = getattr(sc, "m_Name", "") or ""
+              except Exception:
+                  pass
+              if sname in targets:
+                  clean = {}
+                  for k, v in tree.items():
+                      if k in ("m_GameObject", "m_Script", "m_Enabled", "m_Name"):
+                          continue
+                      if isinstance(v, (int, float, bool, str)):
+                          clean[k] = v
+                      elif isinstance(v, dict) and all(isinstance(x, (int, float)) for x in v.values()):
+                          clean[k] = v
+                  found.setdefault(sname, []).append(clean)
+          print("PARAMS_JSON=" + json.dumps(found, indent=2))
+          print("DONE_PARAMS")
+          PY
