@@ -247,8 +247,8 @@ static float segDistSq2D(float px, float pz, float ax, float az, float bx, float
 
 static bool hitWallTris(float x, float feetY, float z, float rad) {
     float r2 = rad * rad;
-    float yLo = feetY + 0.80f, yHi = feetY + 3.00f;
-    float ySlice[2] = { feetY + 1.20f, feetY + 2.40f };
+    float yLo = feetY + 1.1f, yHi = feetY + 4.3f;
+    float ySlice[2] = { feetY + 1.5f, feetY + 3.4f };
     for (size_t i = 0; i < gInstCols.size(); i++) {
         const InstCol& ic = gInstCols[i];
         if (!ic.wCount) continue;
@@ -508,17 +508,20 @@ int main(void) {
             flyMode = false;
 
             float sy=sinf(yaw), cyaw=cosf(yaw);
-            float spd = flyMode ? 0.70f : ((b & ORBIS_PAD_BUTTON_L1) ? 0.14f : 0.28f);
-            float dx = (-ly * sy + lx * cyaw) * spd;
-            float dz = ( ly * cyaw + lx * sy) * spd;
+            float fwdSpd = (b & ORBIS_PAD_BUTTON_L1) ? (2.0f/60.f) : (6.0f/60.f);
+            float strSpd = (b & ORBIS_PAD_BUTTON_L1) ? (2.0f/60.f) : (4.0f/60.f);
+            float dx = (-ly * sy * fwdSpd + lx * cyaw * strSpd);
+            float dz = ( ly * cyaw * fwdSpd + lx * sy * strSpd);
             if (flyMode) {
                 cx += dx; cz += dz;
-                if (b & ORBIS_PAD_BUTTON_R1) cy += spd;
-                if (b & ORBIS_PAD_BUTTON_L1) cy -= spd;
+                if (b & ORBIS_PAD_BUTTON_R1) cy += fwdSpd;
+                if (b & ORBIS_PAD_BUTTON_L1) cy -= fwdSpd;
             } else {
-                static float eyeH = 3.4f;
+                static float eyeH = 4.6f;
                 if (edge & ORBIS_PAD_BUTTON_UP)   { eyeH += 0.25f; if (eyeH > 6.0f) eyeH = 6.0f; }
                 if (edge & ORBIS_PAD_BUTTON_DOWN) { eyeH -= 0.25f; if (eyeH < 1.0f) eyeH = 1.0f; }
+                float targetH = (b & ORBIS_PAD_BUTTON_L1) ? 1.7f : 4.6f;
+                eyeH += (targetH - eyeH) * (5.0f / 60.0f);
                 float feetY = cy - eyeH;
                 if (!hitWallTris(cx + dx, feetY, cz, 0.55f)) cx += dx;
                 if (!hitWallTris(cx, feetY, cz + dz, 0.55f)) cz += dz;
@@ -560,7 +563,7 @@ int main(void) {
                     walkBob += (b & ORBIS_PAD_BUTTON_L1) ? 0.12f : 0.20f;
                     bob = sinf(walkBob) * 0.09f;
                 }
-                drawY = ((b & ORBIS_PAD_BUTTON_L1) ? (cy - 1.40f) : cy) + bob;
+                drawY = cy + bob;
             }
             float camY = drawY;
             drawHouse3D(drawX, camY, drawZ, drawYaw, drawPitch, P);
