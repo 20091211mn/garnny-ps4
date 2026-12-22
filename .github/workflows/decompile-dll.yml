@@ -1,0 +1,24 @@
+name: Decompile Assembly-CSharp.dll
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/decompile-dll.yml"
+jobs:
+  dump:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y mono-utils
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download raw-assets --repo ${{ github.repository }} -p "Assembly-CSharp.dll" -D /tmp/dll
+          monodis /tmp/dll/Assembly-CSharp.dll > /tmp/Assembly-CSharp.il
+          echo "IL_LINES=$(wc -l < /tmp/Assembly-CSharp.il)"
+          echo "=== CLASSES ==="
+          grep -E "^\.class " /tmp/Assembly-CSharp.il
+          gh release upload raw-assets /tmp/Assembly-CSharp.il --repo ${{ github.repository }} --clobber
+          echo "UPLOADED_IL_OK"
