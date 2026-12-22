@@ -462,7 +462,8 @@ int main(void) {
 
     int state = gSplashTex ? 0 : 1; // 0=SPLASH, 1=ORIGINAL MENU, 2=PLAY
     int splashFr = 0, menuSel = 0, dayBanner = 0, stepTimer = 0;
-    bool flyMode = gCols.empty();
+    bool flyMode = false;
+    int wakeTimer=0; float walkBob=0.f;
     float cx=gSpawnX, cy=gSpawnY, cz=gSpawnZ, yaw=0.f, pitch=0.f, vy=0.f;
     float P[16]; m4persp(P, 1.1f, (float)OUT_W/(float)OUT_H, 0.1f, 600.f);
     glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -485,12 +486,12 @@ int main(void) {
             if (edge & ORBIS_PAD_BUTTON_CROSS) {
                 gSfxTrig.store(2);
                 if (menuSel == 0) {
-                    state = 2; gAudioMode.store(2); dayBanner = 160;
+                    state = 2; gAudioMode.store(2); dayBanner = 190; wakeTimer = 150;
                     cx = gSpawnX; cy = gSpawnY; cz = gSpawnZ; yaw = 0.f; pitch = 0.f; vy = 0.f;
                 } else if (menuSel == 1) {
                     gAudioOn.store(!gAudioOn.load());
                 } else {
-                    flyMode = !flyMode;
+                    flyMode = false;
                 }
             }
             drawQuadVBO(gQuadVBO, gMenuTex[menuSel], true);
@@ -504,7 +505,7 @@ int main(void) {
             if (pitch > 1.4f) pitch = 1.4f;
             if (pitch < -1.4f) pitch = -1.4f;
             if (edge & ORBIS_PAD_BUTTON_CIRCLE) state = 1;
-            if (edge & ORBIS_PAD_BUTTON_R2) { flyMode = !flyMode; gSfxTrig.store(2); }
+            flyMode = false;
 
             float sy=sinf(yaw), cyaw=cosf(yaw);
             float spd = flyMode ? 0.70f : ((b & ORBIS_PAD_BUTTON_L1) ? 0.14f : 0.28f);
@@ -536,10 +537,33 @@ int main(void) {
                     if (++stepTimer > 22) { gSfxTrig.store(1); stepTimer = 0; }
                 }
             }
-            if (edge & ORBIS_PAD_BUTTON_CROSS) { cx=gSpawnX; cy=gSpawnY; cz=gSpawnZ; vy=0.f; }
+            if (wakeTimer <= 0 && (edge & ORBIS_PAD_BUTTON_OPTIONS)) { cx=gSpawnX; cy=gSpawnY; cz=gSpawnZ; vy=0.f; }
 
-            float camY = (!flyMode && (b & ORBIS_PAD_BUTTON_L1)) ? (cy - 1.40f) : cy;
-            drawHouse3D(cx, camY, cz, yaw, pitch, P);
+            float drawX = cx, drawY = cy, drawZ = cz, drawYaw = yaw, drawPitch = pitch;
+            if (wakeTimer > 0) {
+                wakeTimer--;
+                if (edge & ORBIS_PAD_BUTTON_CROSS) wakeTimer = 0;
+                // BedCam1 offset relative to PlayerOutsideBed1
+                float bx = gSpawnX - 1.94f, by = gSpawnY - 1.35f, bz = gSpawnZ - 0.66f;
+                float t = 1.0f;
+                if (wakeTimer > 90) t = 0.0f;
+                else t = (90.0f - wakeTimer) / 90.0f;
+                float s = t * t * (3.0f - 2.0f * t);
+                drawX = bx + (cx - bx) * s;
+                drawY = by + (cy - by) * s;
+                drawZ = bz + (cz - bz) * s;
+                drawPitch = -1.10f * (1.0f - s);
+                drawYaw = -0.35f * (1.0f - s);
+            } else {
+                float bob = 0.f;
+                if (fabsf(lx) > 0.15f || fabsf(ly) > 0.15f) {
+                    walkBob += (b & ORBIS_PAD_BUTTON_L1) ? 0.12f : 0.20f;
+                    bob = sinf(walkBob) * 0.09f;
+                }
+                drawY = ((b & ORBIS_PAD_BUTTON_L1) ? (cy - 1.40f) : cy) + bob;
+            }
+            float camY = drawY;
+            drawHouse3D(drawX, camY, drawZ, drawYaw, drawPitch, P);
             if (dayBanner > 0) { dayBanner--; drawQuadVBO(gQuadVBO, gDayTex, false); }
             else { drawQuadVBO(gDotVBO, gDefaultTex, false); }
         }
