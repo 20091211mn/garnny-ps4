@@ -205,7 +205,7 @@ static void buildMeshColliders(const std::vector<std::vector<float>>& meshVerts)
 static bool findFloorY(float x, float feetY, float z, float& outY) {
     bool found = false;
     float bestY = -1e9f;
-    float maxY = feetY + 0.65f;
+    float maxY = feetY + 1.20f;
     float minY = feetY - 4.0f;
     for (size_t i = 0; i < gInstCols.size(); i++) {
         const InstCol& ic = gInstCols[i];
@@ -247,8 +247,8 @@ static float segDistSq2D(float px, float pz, float ax, float az, float bx, float
 
 static bool hitWallTris(float x, float feetY, float z, float rad) {
     float r2 = rad * rad;
-    float yLo = feetY + 0.35f, yHi = feetY + 1.35f;
-    float ySlice[2] = { feetY + 0.55f, feetY + 1.05f };
+    float yLo = feetY + 0.80f, yHi = feetY + 3.00f;
+    float ySlice[2] = { feetY + 1.20f, feetY + 2.40f };
     for (size_t i = 0; i < gInstCols.size(); i++) {
         const InstCol& ic = gInstCols[i];
         if (!ic.wCount) continue;
@@ -411,6 +411,7 @@ static void drawQuadVBO(GLuint vbo, GLuint tex, bool clearBg) {
 
 static void drawHouse3D(float cx, float cy, float cz, float yaw, float pitch, const float* P) {
     glEnable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
     float T[16], RX[16], RY[16], V[16], VP[16];
     m4trans(T,-cx,-cy,-cz); m4rotX(RX,pitch); m4rotY(RY,yaw);
     m4mul(RX,RY,V); m4mul(V,T,V); m4mul(P,V,VP);
@@ -506,7 +507,7 @@ int main(void) {
             if (edge & ORBIS_PAD_BUTTON_R2) { flyMode = !flyMode; gSfxTrig.store(2); }
 
             float sy=sinf(yaw), cyaw=cosf(yaw);
-            float spd = flyMode ? 0.55f : ((b & ORBIS_PAD_BUTTON_L1) ? 0.11f : 0.22f);
+            float spd = flyMode ? 0.70f : ((b & ORBIS_PAD_BUTTON_L1) ? 0.14f : 0.28f);
             float dx = (-ly * sy + lx * cyaw) * spd;
             float dz = ( ly * cyaw + lx * sy) * spd;
             if (flyMode) {
@@ -514,20 +515,22 @@ int main(void) {
                 if (b & ORBIS_PAD_BUTTON_R1) cy += spd;
                 if (b & ORBIS_PAD_BUTTON_L1) cy -= spd;
             } else {
-                const float EYE_H = 1.45f;
-                float feetY = cy - EYE_H;
-                if (!hitWallTris(cx + dx, feetY, cz, 0.35f)) cx += dx;
-                if (!hitWallTris(cx, feetY, cz + dz, 0.35f)) cz += dz;
+                static float eyeH = 3.4f;
+                if (edge & ORBIS_PAD_BUTTON_UP)   { eyeH += 0.25f; if (eyeH > 6.0f) eyeH = 6.0f; }
+                if (edge & ORBIS_PAD_BUTTON_DOWN) { eyeH -= 0.25f; if (eyeH < 1.0f) eyeH = 1.0f; }
+                float feetY = cy - eyeH;
+                if (!hitWallTris(cx + dx, feetY, cz, 0.55f)) cx += dx;
+                if (!hitWallTris(cx, feetY, cz + dz, 0.55f)) cz += dz;
                 float floorY = 0.f;
                 bool hasFloor = findFloorY(cx, feetY, cz, floorY);
                 if (hasFloor) {
-                    if ((edge & ORBIS_PAD_BUTTON_R1) && fabsf(feetY - floorY) < 0.20f) vy = 0.22f;
-                    vy -= 0.016f; if (vy < -0.4f) vy = -0.4f;
+                    if ((edge & ORBIS_PAD_BUTTON_R1) && fabsf(feetY - floorY) < 0.35f) vy = 0.36f;
+                    vy -= 0.022f; if (vy < -0.6f) vy = -0.6f;
                     cy += vy;
-                    if (cy - EYE_H <= floorY) { cy = floorY + EYE_H; vy = 0.f; }
+                    if (cy - eyeH <= floorY) { cy = floorY + eyeH; vy = 0.f; }
                 } else {
                     vy = 0.f;
-                    if (cy < gSpawnY - 3.0f) { cx=gSpawnX; cy=gSpawnY; cz=gSpawnZ; }
+                    if (cy < gSpawnY - 6.0f) { cx=gSpawnX; cy=gSpawnY; cz=gSpawnZ; }
                 }
                 if (fabsf(lx) > 0.2f || fabsf(ly) > 0.2f) {
                     if (++stepTimer > 22) { gSfxTrig.store(1); stepTimer = 0; }
@@ -535,7 +538,7 @@ int main(void) {
             }
             if (edge & ORBIS_PAD_BUTTON_CROSS) { cx=gSpawnX; cy=gSpawnY; cz=gSpawnZ; vy=0.f; }
 
-            float camY = (!flyMode && (b & ORBIS_PAD_BUTTON_L1)) ? (cy - 0.55f) : cy;
+            float camY = (!flyMode && (b & ORBIS_PAD_BUTTON_L1)) ? (cy - 1.40f) : cy;
             drawHouse3D(cx, camY, cz, yaw, pitch, P);
             if (dayBanner > 0) { dayBanner--; drawQuadVBO(gQuadVBO, gDayTex, false); }
             else { drawQuadVBO(gDotVBO, gDefaultTex, false); }
