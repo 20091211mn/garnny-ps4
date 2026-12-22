@@ -11,14 +11,20 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y mono-utils
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download raw-assets --repo ${{ github.repository }} -p "Assembly-CSharp.dll" -D /tmp/dll
-          monodis /tmp/dll/Assembly-CSharp.dll > /tmp/Assembly-CSharp.il
-          echo "IL_LINES=$(wc -l < /tmp/Assembly-CSharp.il)"
-          echo "=== CLASSES ==="
-          grep -E "^\.class " /tmp/Assembly-CSharp.il
-          gh release upload raw-assets /tmp/Assembly-CSharp.il --repo ${{ github.repository }} --clobber
-          echo "UPLOADED_IL_OK"
+          ls -lh /tmp/dll/Assembly-CSharp.dll
+          file /tmp/dll/Assembly-CSharp.dll
+          dotnet tool install -g ilspycmd
+          export PATH="$PATH:$HOME/.dotnet/tools"
+          ilspycmd -p -o /tmp/cs /tmp/dll/Assembly-CSharp.dll
+          echo "=== CS FILES ==="
+          find /tmp/cs -name "*.cs" | sort
+          cd /tmp/cs && zip -rq /tmp/Assembly-CSharp-src.zip .
+          gh release upload raw-assets /tmp/Assembly-CSharp-src.zip --repo ${{ github.repository }} --clobber
+          echo "UPLOADED_CS_OK"
