@@ -522,6 +522,8 @@ int main(void) {
                 if (edge & ORBIS_PAD_BUTTON_DOWN) { eyeH -= 0.25f; if (eyeH < 1.0f) eyeH = 1.0f; }
                 float targetH = (b & ORBIS_PAD_BUTTON_L1) ? 1.7f : 4.6f;
                 eyeH += (targetH - eyeH) * (5.0f / 60.0f);
+                float targetH = (b & ORBIS_PAD_BUTTON_L1) ? 1.7f : 4.6f;
+                eyeH += (targetH - eyeH) * (5.0f / 60.0f);
                 float feetY = cy - eyeH;
                 if (!hitWallTris(cx + dx, feetY, cz, 0.55f)) cx += dx;
                 if (!hitWallTris(cx, feetY, cz + dz, 0.55f)) cz += dz;
