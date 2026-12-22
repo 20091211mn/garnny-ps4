@@ -16,46 +16,64 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download raw-assets --repo ${{ github.repository }} -p "level1" -p "globalgamemanagers*" -p "sharedassets1.assets" -D /tmp/raw
+          gh release download raw-assets --repo ${{ github.repository }} -p "level*" -p "globalgamemanagers*" -p "sharedassets0.assets" -p "sharedassets1.assets" -D /tmp/raw
           python3 - << 'PY'
           import struct, UnityPy
           env = UnityPy.load("/tmp/raw")
+          # Index every MonoScript across all loaded files by (filename_lower, path_id)
+          scripts = {}
+          for obj in env.objects:
+              if obj.type.name == "MonoScript":
+                  af = str(getattr(obj.assets_file, "name", "") or "").lower()
+                  try:
+                      d = obj.read()
+                      nm = getattr(d, "m_ClassName", "") or getattr(d, "m_Name", "") or ""
+                      scripts[(af, int(obj.path_id))] = nm
+                  except Exception:
+                      pass
+          print(f"TOTAL_MONOSCRIPTS={len(scripts)}")
+
+          # Also map GameObject path_id -> name in level1
+          go_names = {}
+          for obj in env.objects:
+              af = str(getattr(obj.assets_file, "name", "") or "").lower()
+              if "level1" in af and obj.type.name == "GameObject":
+                  try:
+                      go_names[int(obj.path_id)] = getattr(obj.read(), "m_Name", "") or ""
+                  except Exception:
+                      pass
+
           targets = {
               "CleanFPSController", "FirstPersonCharacter", "FirstPersonHeadBob",
-              "FirstPersonFootsteps", "SceneStartSequence", "HidingSpot",
-              "MouseRotator", "GrannyAI", "DoorController", "DrawerInteract"
+              "FirstPersonFootsteps", "SceneStartSequence", "SceneIntro",
+              "HidingSpot", "MouseRotator", "GrannyAI", "DoorController", "DrawerInteract"
           }
-          total_mb = 0
-          script_names = set()
+          seen = []
           for obj in env.objects:
-              if obj.type.name != "MonoBehaviour":
-                  continue
               af = str(getattr(obj.assets_file, "name", "") or "").lower()
-              if "level1" not in af:
+              if "level1" not in af or obj.type.name != "MonoBehaviour":
                   continue
-              total_mb += 1
               raw = obj.get_raw_data()
               if len(raw) < 32:
                   continue
-              sname = ""
-              try:
-                  d = obj.read()
-                  sname = getattr(d.m_Script.read(), "m_Name", "") or ""
-              except Exception:
-                  pass
-              if sname:
-                  script_names.add(sname)
+              go_fid, go_pid = struct.unpack_from(">iQ", raw, 0)
+              sc_fid, sc_pid = struct.unpack_from(">iQ", raw, 16)
+              sc_file = af
+              if sc_fid > 0 and sc_fid - 1 < len(obj.assets_file.externals):
+                  sc_file = str(obj.assets_file.externals[sc_fid - 1].path).split("/")[-1].lower()
+              sname = scripts.get((sc_file, int(sc_pid)), f"?({sc_file}:{sc_pid})")
+              gname = go_names.get(int(go_pid), "?")
+              seen.append(sname)
               if sname in targets:
                   nlen = struct.unpack_from(">i", raw, 28)[0]
                   off = 32 + ((nlen + 3) & ~3) if 0 <= nlen < 256 else 32
                   payload = raw[off:]
-                  floats = []
-                  for i in range(0, min(len(payload) - 3, 128), 4):
+                  vals = []
+                  for i in range(0, min(len(payload) - 3, 160), 4):
                       fv = struct.unpack_from(">f", payload, i)[0]
-                      if 0.0001 < abs(fv) < 1000.0:
-                          floats.append(f"+{i}:{fv:.3f}")
-                  print(f"MB_HIT {sname} raw_len={len(raw)} payload_len={len(payload)} vals=[{', '.join(floats[:20])}]")
-          print(f"TOTAL_LVL1_MB={total_mb} NAMED_SCRIPTS={len(script_names)}")
-          print("SAMPLE_SCRIPTS=" + ", ".join(sorted(script_names)[:40]))
+                      if 0.0005 < abs(fv) < 500.0:
+                          vals.append(f"+{i}:{fv:.4f}")
+                  print(f"MB_HIT {sname} on={gname} len={len(payload)} vals=[{', '.join(vals[:24])}]")
+          print("UNIQUE_MB_SCRIPTS=" + ", ".join(sorted(set(seen))))
           print("DONE_PARAMS")
           PY
