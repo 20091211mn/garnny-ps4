@@ -18,40 +18,44 @@ jobs:
         run: |
           gh release download raw-assets --repo ${{ github.repository }} -p "level1" -p "globalgamemanagers*" -p "sharedassets1.assets" -D /tmp/raw
           python3 - << 'PY'
-          import json, UnityPy
+          import struct, UnityPy
           env = UnityPy.load("/tmp/raw")
           targets = {
               "CleanFPSController", "FirstPersonCharacter", "FirstPersonHeadBob",
               "FirstPersonFootsteps", "SceneStartSequence", "HidingSpot",
               "MouseRotator", "GrannyAI", "DoorController", "DrawerInteract"
           }
-          found = {}
+          total_mb = 0
+          script_names = set()
           for obj in env.objects:
               if obj.type.name != "MonoBehaviour":
                   continue
-              try:
-                  tree = obj.read_typetree()
-              except Exception:
+              af = str(getattr(obj.assets_file, "name", "") or "").lower()
+              if "level1" not in af:
                   continue
-              if not isinstance(tree, dict):
+              total_mb += 1
+              raw = obj.get_raw_data()
+              if len(raw) < 32:
                   continue
-              # Try reading script name
               sname = ""
               try:
-                  sc = obj.read().m_Script.read()
-                  sname = getattr(sc, "m_Name", "") or ""
+                  d = obj.read()
+                  sname = getattr(d.m_Script.read(), "m_Name", "") or ""
               except Exception:
                   pass
+              if sname:
+                  script_names.add(sname)
               if sname in targets:
-                  clean = {}
-                  for k, v in tree.items():
-                      if k in ("m_GameObject", "m_Script", "m_Enabled", "m_Name"):
-                          continue
-                      if isinstance(v, (int, float, bool, str)):
-                          clean[k] = v
-                      elif isinstance(v, dict) and all(isinstance(x, (int, float)) for x in v.values()):
-                          clean[k] = v
-                  found.setdefault(sname, []).append(clean)
-          print("PARAMS_JSON=" + json.dumps(found, indent=2))
+                  nlen = struct.unpack_from(">i", raw, 28)[0]
+                  off = 32 + ((nlen + 3) & ~3) if 0 <= nlen < 256 else 32
+                  payload = raw[off:]
+                  floats = []
+                  for i in range(0, min(len(payload) - 3, 128), 4):
+                      fv = struct.unpack_from(">f", payload, i)[0]
+                      if 0.0001 < abs(fv) < 1000.0:
+                          floats.append(f"+{i}:{fv:.3f}")
+                  print(f"MB_HIT {sname} raw_len={len(raw)} payload_len={len(payload)} vals=[{', '.join(floats[:20])}]")
+          print(f"TOTAL_LVL1_MB={total_mb} NAMED_SCRIPTS={len(script_names)}")
+          print("SAMPLE_SCRIPTS=" + ", ".join(sorted(script_names)[:40]))
           print("DONE_PARAMS")
           PY
