@@ -208,6 +208,13 @@ static void buildMeshColliders(const std::vector<std::vector<float>>& meshVerts)
                 gDoors[di].cz0 = (ic.z0 + ic.z1) * 0.5f;
             }
         }
+        for (size_t di = 0; di < gDoors.size(); di++) {
+            if (gDoors[di].instIdx == (uint32_t)k) {
+                gDoors[di].cx0 = (ic.x0 + ic.x1) * 0.5f;
+                gDoors[di].cy0 = (ic.y0 + ic.y1) * 0.5f;
+                gDoors[di].cz0 = (ic.z0 + ic.z1) * 0.5f;
+            }
+        }
         if (ic.fCount > 0 || ic.wCount > 0) gInstCols.push_back(ic);
     }
     glog("col_tris floor=%u wall=%u inst=%u spawn=(%.2f,%.2f,%.2f)",
@@ -344,7 +351,7 @@ static bool loadSceneBin(const char* path) {
         for (uint32_t i = 0; i < nd; i++) {
             uint32_t ii = 0; if (fread(&ii, 4, 1, fp) != 1) break;
             if (ii < gInst.size()) {
-                DoorState ds; ds.instIdx = ii; ds.angle = 0.f; ds.target = 0.f; ds.cx0 = gInst[ii].model[12]; ds.cy0 = gInst[ii].model[13]; ds.cz0 = gInst[ii].model[14];
+                DoorState ds; ds.instIdx = ii; ds.angle = 0.f; ds.target = 0.f; ds.cx0 = gInst[ii].model[12]; ds.cy0 = gInst[ii].model[13]; ds.cz0 = gInst[ii].model[14]; ds.cx0 = gInst[ii].model[12]; ds.cy0 = gInst[ii].model[13]; ds.cz0 = gInst[ii].model[14];
                 memcpy(ds.baseModel, gInst[ii].model, sizeof(float) * 16);
                 gDoors.push_back(ds);
             }
