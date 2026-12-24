@@ -324,7 +324,7 @@ with open(out_bin, "wb") as f:
     if "inst_gids" in locals() and len(inst_gids) == len(instances):
         for _ii, _gid in enumerate(inst_gids):
             _nm = _go_names.get(_gid, "").lower()
-            if "door" in _nm and not any(bad in _nm for bad in ("frame", "trigger", "lock", "keypad", "plank", "handle", "knob", "bar", "sensor", "stopper")):
+            if ("door" in _nm or "drawer" in _nm) and not any(bad in _nm for bad in ("frame", "trigger", "lock", "keypad", "plank", "handle", "knob", "bar", "sensor", "stopper")):
                 _door_idxs.append(_ii)
     f.write(struct.pack("<4s6fI", b"GEXT", _bed_x, _bed_y, _bed_z, _gr_x, _gr_y, _gr_z, len(_door_idxs)))
     for _ii in _door_idxs:
