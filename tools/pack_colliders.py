@@ -12,7 +12,7 @@ spawn_targets = {}
 
 for obj in env.objects:
     af = str(getattr(obj.assets_file, "name", "") or "").lower()
-    if "level1" not in af:
+    if "level3" not in af:
         continue
     tn = obj.type.name
     try:
@@ -158,7 +158,7 @@ for gid, nm in spawn_targets.items():
 total_bc = 0; dis_bc = 0; trig_bc = 0
 for obj in env.objects:
     af = str(getattr(obj.assets_file, "name", "") or "").lower()
-    if "level1" not in af:
+    if "level3" not in af:
         continue
     tn = obj.type.name
     try:

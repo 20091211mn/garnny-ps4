@@ -122,15 +122,15 @@ for obj in env.objects:
     pid = int(obj.path_id)
     if tn == "Mesh":
         # Prefer sharedassets1/3 if duplicate path_id
-        if pid not in mesh_objs_by_pid or "sharedassets1" in af or "sharedassets3" in af:
+        if pid not in mesh_objs_by_pid or "sharedassets3" in af:
             mesh_objs_by_pid[pid] = obj
     elif tn == "Material":
-        if pid not in mat_objs_by_pid or "sharedassets1" in af or "sharedassets3" in af:
+        if pid not in mat_objs_by_pid or "sharedassets3" in af:
             mat_objs_by_pid[pid] = obj
     elif tn == "Texture2D":
-        if pid not in tex_objs_by_pid or "sharedassets1" in af or "sharedassets3" in af:
+        if pid not in tex_objs_by_pid or "sharedassets3" in af:
             tex_objs_by_pid[pid] = obj
-    if "level1" not in af.lower():
+    if "level3" not in af.lower():
         continue
     try:
         d = obj.read(check_read=False)
@@ -270,7 +270,18 @@ for gid, mpid in mesh_filters.items():
 if pos_xs:
     pos_xs.sort(); pos_ys.sort(); pos_zs.sort()
     mid = len(pos_xs) // 2
-    sx, sy, sz = -30.45, 11.62, 97.30  # Real PlayerOutsideBed1 (Bedroom 1)
+    sx, sy, sz = -30.45, 11.62, 97.30  # fallback
+    for _go in env.objects:
+        if _go.type.name == "GameObject" and "level3" in str(getattr(_go.assets_file, "name", "") or "").lower():
+            try:
+                _nm = str(getattr(_go.read(), "m_Name", "") or "")
+                if _nm == "PlayerOutsideBed1" and int(_go.path_id) in tid_by_gid:
+                    _m = get_world(tid_by_gid[int(_go.path_id)])
+                    sx, sy, sz = _m[12], _m[13] + 4.6, _m[14]
+                    print(f"LVL3_SPAWN_FOUND {_nm}=({sx:.2f},{sy:.2f},{sz:.2f})", flush=True)
+                    break
+            except Exception:
+                pass
 else:
     sx, sy, sz = 0.0, 2.0, 5.0
 
