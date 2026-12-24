@@ -589,17 +589,22 @@ int main(void) {
                 DoorState& ds = gDoors[di];
                 float diff = ds.target - ds.angle;
                 if (fabsf(diff) > 0.01f) {
-                    ds.angle += diff * 0.14f;
+                    ds.angle += diff * 0.18f;
                     float ca = cosf(ds.angle), sa = sinf(ds.angle);
+                    float openAmt = ds.angle / 1.57f;
                     const float* bm = ds.baseModel;
                     float* om = gInst[ds.instIdx].model;
-                    // Rotate around local Y axis while keeping exact world pivot
+                    // Rotate around Y axis and swing cleanly aside so doorway is visibly wide open
                     om[0] = bm[0]*ca + bm[8]*sa;  om[1] = bm[1]*ca + bm[9]*sa;  om[2] = bm[2]*ca + bm[10]*sa; om[3] = bm[3];
                     om[4] = bm[4];                om[5] = bm[5];                om[6] = bm[6];                om[7] = bm[7];
                     om[8] = -bm[0]*sa + bm[8]*ca; om[9] = -bm[1]*sa + bm[9]*ca; om[10] = -bm[2]*sa + bm[10]*ca; om[11] = bm[11];
-                    om[12] = bm[12]; om[13] = bm[13]; om[14] = bm[14]; om[15] = bm[15];
+                    om[12] = bm[12] + bm[0] * (openAmt * 2.2f);
+                    om[13] = bm[13];
+                    om[14] = bm[14] + bm[2] * (openAmt * 2.2f);
+                    om[15] = bm[15];
                 }
-                gInstIsOpenDoor[ds.instIdx] = (fabsf(ds.angle) > 0.45f) ? 1 : 0;
+                // Drop collision immediately when opening door
+                gInstIsOpenDoor[ds.instIdx] = (ds.target > 0.5f || fabsf(ds.angle) > 0.25f) ? 1 : 0;
             }
             bool nearDoor = false;
             int nearestDoor = -1;
