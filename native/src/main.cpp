@@ -121,7 +121,7 @@ static float gSpawnX=0.f, gSpawnY=2.f, gSpawnZ=5.f;
 static float gBedCamX=0.f, gBedCamY=2.f, gBedCamZ=5.f;
 static float gGrannyX=0.f, gGrannyY=0.f, gGrannyZ=0.f;
 static bool gHasBedCam = false;
-struct DoorState { uint32_t instIdx; float baseModel[16]; float angle; float target; };
+struct DoorState { uint32_t instIdx; float baseModel[16]; float angle; float target; float cx0, cy0, cz0; };
 static std::vector<DoorState> gDoors;
 static std::vector<uint8_t> gInstIsOpenDoor;
 
@@ -201,6 +201,13 @@ static void buildMeshColliders(const std::vector<std::vector<float>>& meshVerts)
             if (any > 0.50f) { gFloorTris.push_back(ct); ic.fCount++; }
             else if (any < 0.45f) { gWallTris.push_back(ct); ic.wCount++; }
         }
+        for (size_t di = 0; di < gDoors.size(); di++) {
+            if (gDoors[di].instIdx == (uint32_t)k) {
+                gDoors[di].cx0 = (ic.x0 + ic.x1) * 0.5f;
+                gDoors[di].cy0 = (ic.y0 + ic.y1) * 0.5f;
+                gDoors[di].cz0 = (ic.z0 + ic.z1) * 0.5f;
+            }
+        }
         if (ic.fCount > 0 || ic.wCount > 0) gInstCols.push_back(ic);
     }
     glog("col_tris floor=%u wall=%u inst=%u spawn=(%.2f,%.2f,%.2f)",
@@ -253,8 +260,8 @@ static float segDistSq2D(float px, float pz, float ax, float az, float bx, float
 
 static bool hitWallTris(float x, float feetY, float z, float rad) {
     float r2 = rad * rad;
-    float yLo = feetY + 1.35f, yHi = feetY + 4.05f;
-    float ySlice[2] = { feetY + 1.80f, feetY + 3.20f };
+    float yLo = feetY + 1.65f, yHi = feetY + 3.95f;
+    float ySlice[2] = { feetY + 2.00f, feetY + 3.25f };
     for (size_t i = 0; i < gInstCols.size(); i++) {
         const InstCol& ic = gInstCols[i];
         if (!ic.wCount) continue;
@@ -337,7 +344,7 @@ static bool loadSceneBin(const char* path) {
         for (uint32_t i = 0; i < nd; i++) {
             uint32_t ii = 0; if (fread(&ii, 4, 1, fp) != 1) break;
             if (ii < gInst.size()) {
-                DoorState ds; ds.instIdx = ii; ds.angle = 0.f; ds.target = 0.f;
+                DoorState ds; ds.instIdx = ii; ds.angle = 0.f; ds.target = 0.f; ds.cx0 = gInst[ii].model[12]; ds.cy0 = gInst[ii].model[13]; ds.cz0 = gInst[ii].model[14];
                 memcpy(ds.baseModel, gInst[ii].model, sizeof(float) * 16);
                 gDoors.push_back(ds);
             }
@@ -535,7 +542,7 @@ int main(void) {
             flyMode = false;
 
             float sy=sinf(yaw), cyaw=cosf(yaw);
-            float fwdSpd = (b & ORBIS_PAD_BUTTON_L1) ? (2.0f/60.f) : (6.0f/60.f);
+            float fwdSpd = (b & ORBIS_PAD_BUTTON_L1) ? (2.0f/60.f) : ((b & ORBIS_PAD_BUTTON_L2) ? (8.5f/60.f) : (6.0f/60.f));
             float strSpd = (b & ORBIS_PAD_BUTTON_L1) ? (2.0f/60.f) : (4.0f/60.f);
             float dx = (-ly * sy * fwdSpd + lx * cyaw * strSpd);
             float dz = ( ly * cyaw * fwdSpd + lx * sy * strSpd);
@@ -550,8 +557,8 @@ int main(void) {
                 float targetH = (b & ORBIS_PAD_BUTTON_L1) ? 1.7f : 4.6f;
                 eyeH += (targetH - eyeH) * (5.0f / 60.0f);
                 float feetY = cy - eyeH;
-                if (!hitWallTris(cx + dx, feetY, cz, 0.42f)) cx += dx;
-                if (!hitWallTris(cx, feetY, cz + dz, 0.42f)) cz += dz;
+                if (!hitWallTris(cx + dx, feetY, cz, 0.30f)) cx += dx;
+                if (!hitWallTris(cx, feetY, cz + dz, 0.30f)) cz += dz;
                 float floorY = 0.f;
                 bool hasFloor = findFloorY(cx, feetY, cz, floorY);
                 if (hasFloor) {
@@ -587,17 +594,32 @@ int main(void) {
                 }
                 gInstIsOpenDoor[ds.instIdx] = (fabsf(ds.angle) > 0.45f) ? 1 : 0;
             }
-            if (wakeTimer <= 0 && (edge & ORBIS_PAD_BUTTON_CROSS)) {
-                int best = -1; float bestD2 = 6.5f * 6.5f;
+            bool nearDoor = false;
+            int nearestDoor = -1;
+            {
+                float bestD2 = 9.5f * 9.5f;
                 for (size_t di = 0; di < gDoors.size(); di++) {
-                    const float* bm = gDoors[di].baseModel;
-                    float ddx = bm[12] - cx, ddy = bm[13] - (cy - 2.0f), ddz = bm[14] - cz;
-                    float d2 = ddx*ddx + ddy*ddy*0.25f + ddz*ddz;
-                    if (d2 < bestD2) { bestD2 = d2; best = (int)di; }
+                    const DoorState& d = gDoors[di];
+                    float ddx = d.cx0 - cx, ddy = d.cy0 - (cy - 2.0f), ddz = d.cz0 - cz;
+                    float d2 = ddx*ddx + ddy*ddy*0.20f + ddz*ddz;
+                    if (d2 < bestD2) { bestD2 = d2; nearestDoor = (int)di; nearDoor = true; }
                 }
-                if (best >= 0) {
-                    gDoors[best].target = (gDoors[best].target > 0.5f) ? 0.f : 1.57f;
+                if (wakeTimer <= 0 && (edge & ORBIS_PAD_BUTTON_CROSS) && nearestDoor >= 0) {
+                    gDoors[nearestDoor].target = (gDoors[nearestDoor].target > 0.5f) ? 0.f : 1.57f;
+                    glog("DOOR_TOGGLE idx=%d dist=%.2f target=%.2f", nearestDoor, sqrtf(bestD2), gDoors[nearestDoor].target);
                     gSfxTrig.store(2);
+                }
+                if (wakeTimer <= 0 && (edge & ORBIS_PAD_BUTTON_SQUARE)) {
+                    int toggled = 0;
+                    for (size_t di = 0; di < gDoors.size(); di++) {
+                        const DoorState& d = gDoors[di];
+                        float ddx = d.cx0 - cx, ddy = d.cy0 - (cy - 2.0f), ddz = d.cz0 - cz;
+                        if (ddx*ddx + ddy*ddy*0.20f + ddz*ddz < 16.0f * 16.0f) {
+                            gDoors[di].target = (gDoors[di].target > 0.5f) ? 0.f : 1.57f;
+                            toggled++;
+                        }
+                    }
+                    if (toggled > 0) { glog("DOORS_BATCH toggled=%d", toggled); gSfxTrig.store(2); }
                 }
             }
             if (wakeTimer > 0) {
@@ -625,7 +647,14 @@ int main(void) {
             float camY = drawY;
             drawHouse3D(drawX, camY, drawZ, drawYaw, drawPitch, P);
             if (dayBanner > 0) { dayBanner--; drawQuadVBO(gQuadVBO, gDayTex, false); }
-            else { drawQuadVBO(gDotVBO, gDefaultTex, false); }
+            else {
+                drawQuadVBO(gDotVBO, gDefaultTex, false);
+                if (nearDoor) {
+                    glViewport(OUT_W/2 - 8, OUT_H/2 - 8, 16, 16);
+                    drawQuadVBO(gQuadVBO, gDefaultTex, false);
+                    glViewport(0, 0, OUT_W, OUT_H);
+                }
+            }
         }
         eglSwapBuffers(gD,gS);
     }
