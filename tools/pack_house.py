@@ -248,6 +248,7 @@ def get_tex_idx(mat_pptr):
     return -1
 
 instances = []
+inst_gids = []
 skip_words = ("about", "button", "canvas", "text", "logo", "credit", "font")
 pos_xs, pos_ys, pos_zs = [], [], []
 tid_by_gid = {rec[4]: tid for tid, rec in transforms_by_tid.items()}
@@ -264,7 +265,7 @@ for gid, mpid in mesh_filters.items():
     mi = get_mesh_idx(mpid)
     if mi < 0: continue
     ti = get_tex_idx(mesh_renderers.get(gid))
-    instances.append((mi, ti, wmat))
+    instances.append((mi, ti, wmat)); inst_gids.append(gid)
     pos_xs.append(wx); pos_ys.append(wy); pos_zs.append(wz)
 
 if pos_xs:
@@ -296,6 +297,40 @@ with open(out_bin, "wb") as f:
         f.write(struct.pack(f"<{len(verts)}f", *verts))
     for mi, ti, wmat in instances:
         f.write(struct.pack("<ii16f", mi, ti, *wmat))
+
+    # --- GEXT footer: real level3 BedCam1 + GrannyPos + interactive Doors ---
+    _go_names = {}
+    for _go in env.objects:
+        if _go.type.name == "GameObject" and "level3" in str(getattr(_go.assets_file, "name", "") or "").lower():
+            try:
+                _go_names[int(_go.path_id)] = str(getattr(_go.read(), "m_Name", "") or "")
+            except Exception:
+                pass
+    _bed_x, _bed_y, _bed_z = sx - 1.94, sy - 1.35, sz - 0.66
+    _gr_x, _gr_y, _gr_z = 0.0, 0.0, 0.0
+    for _gid, _nm in _go_names.items():
+        if _gid not in tid_by_gid:
+            continue
+        _nml = _nm.lower()
+        if _nm == "BedCam1":
+            _bm = get_world(tid_by_gid[_gid])
+            _bed_x, _bed_y, _bed_z = float(_bm[12]), float(_bm[13]) + 0.5, float(_bm[14])
+            print(f"GEXT_BEDCAM1=({_bed_x:.2f},{_bed_y:.2f},{_bed_z:.2f})", flush=True)
+        elif "grannystart" in _nml or _nm == "Granny":
+            _gm = get_world(tid_by_gid[_gid])
+            _gr_x, _gr_y, _gr_z = float(_gm[12]), float(_gm[13]), float(_gm[14])
+            print(f"GEXT_GRANNY=({_gr_x:.2f},{_gr_y:.2f},{_gr_z:.2f})", flush=True)
+    _door_idxs = []
+    if "inst_gids" in locals() and len(inst_gids) == len(instances):
+        for _ii, _gid in enumerate(inst_gids):
+            _nm = _go_names.get(_gid, "").lower()
+            if "door" in _nm and not any(bad in _nm for bad in ("frame", "trigger", "lock", "keypad", "plank", "handle", "knob", "bar", "sensor", "stopper")):
+                _door_idxs.append(_ii)
+    f.write(struct.pack("<4s6fI", b"GEXT", _bed_x, _bed_y, _bed_z, _gr_x, _gr_y, _gr_z, len(_door_idxs)))
+    for _ii in _door_idxs:
+        f.write(struct.pack("<I", _ii))
+    print(f"GEXT_DONE doors={len(_door_idxs)}", flush=True)
+
 
 sz_mb = os.path.getsize(out_bin) / (1024*1024)
 print(f"PACK_HOUSE_DONE tex={len(tex_list)} mesh={len(mesh_list)} inst={len(instances)} spawn=({sx:.2f},{sy:.2f},{sz:.2f}) size={sz_mb:.2f}MB", flush=True)

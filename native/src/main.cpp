@@ -118,6 +118,12 @@ static std::vector<GpuMesh> gMeshes;
 static std::vector<SceneInst> gInst;
 static std::vector<AABB> gCols;
 static float gSpawnX=0.f, gSpawnY=2.f, gSpawnZ=5.f;
+static float gBedCamX=0.f, gBedCamY=2.f, gBedCamZ=5.f;
+static float gGrannyX=0.f, gGrannyY=0.f, gGrannyZ=0.f;
+static bool gHasBedCam = false;
+struct DoorState { uint32_t instIdx; float baseModel[16]; float angle; float target; };
+static std::vector<DoorState> gDoors;
+static std::vector<uint8_t> gInstIsOpenDoor;
 
 static GLuint loadRawTex(const char* path, int w, int h) {
     FILE* fp = fopen(path, "rb"); if (!fp) { glog("no tex %s", path); return 0; }
@@ -247,8 +253,8 @@ static float segDistSq2D(float px, float pz, float ax, float az, float bx, float
 
 static bool hitWallTris(float x, float feetY, float z, float rad) {
     float r2 = rad * rad;
-    float yLo = feetY + 1.1f, yHi = feetY + 4.3f;
-    float ySlice[2] = { feetY + 1.5f, feetY + 3.4f };
+    float yLo = feetY + 1.35f, yHi = feetY + 4.05f;
+    float ySlice[2] = { feetY + 1.80f, feetY + 3.20f };
     for (size_t i = 0; i < gInstCols.size(); i++) {
         const InstCol& ic = gInstCols[i];
         if (!ic.wCount) continue;
@@ -317,6 +323,27 @@ static bool loadSceneBin(const char* path) {
         fread(&gInst[i].meshIdx,4,1,fp);
         fread(&gInst[i].texIdx,4,1,fp);
         fread(gInst[i].model,sizeof(float),16,fp);
+    }
+    // bGEXT: Optional trailing metadata from pack_house.py
+    gDoors.clear();
+    gInstIsOpenDoor.assign(nInst, 0);
+    gHasBedCam = false;
+    char gmagic[4] = {0};
+    if (fread(gmagic, 1, 4, fp) == 4 && memcmp(gmagic, "GEXT", 4) == 0) {
+        fread(&gBedCamX, 4, 1, fp); fread(&gBedCamY, 4, 1, fp); fread(&gBedCamZ, 4, 1, fp);
+        fread(&gGrannyX, 4, 1, fp); fread(&gGrannyY, 4, 1, fp); fread(&gGrannyZ, 4, 1, fp);
+        uint32_t nd = 0; fread(&nd, 4, 1, fp);
+        gHasBedCam = true;
+        for (uint32_t i = 0; i < nd; i++) {
+            uint32_t ii = 0; if (fread(&ii, 4, 1, fp) != 1) break;
+            if (ii < gInst.size()) {
+                DoorState ds; ds.instIdx = ii; ds.angle = 0.f; ds.target = 0.f;
+                memcpy(ds.baseModel, gInst[ii].model, sizeof(float) * 16);
+                gDoors.push_back(ds);
+            }
+        }
+        glog("GEXT bedcam=(%.2f,%.2f,%.2f) granny=(%.2f,%.2f,%.2f) doors=%u",
+             gBedCamX, gBedCamY, gBedCamZ, gGrannyX, gGrannyY, gGrannyZ, (unsigned)gDoors.size());
     }
     fclose(fp);
     buildMeshColliders(cpuMeshes);
@@ -523,8 +550,8 @@ int main(void) {
                 float targetH = (b & ORBIS_PAD_BUTTON_L1) ? 1.7f : 4.6f;
                 eyeH += (targetH - eyeH) * (5.0f / 60.0f);
                 float feetY = cy - eyeH;
-                if (!hitWallTris(cx + dx, feetY, cz, 0.55f)) cx += dx;
-                if (!hitWallTris(cx, feetY, cz + dz, 0.55f)) cz += dz;
+                if (!hitWallTris(cx + dx, feetY, cz, 0.42f)) cx += dx;
+                if (!hitWallTris(cx, feetY, cz + dz, 0.42f)) cz += dz;
                 float floorY = 0.f;
                 bool hasFloor = findFloorY(cx, feetY, cz, floorY);
                 if (hasFloor) {
@@ -543,11 +570,41 @@ int main(void) {
             if (wakeTimer <= 0 && (edge & ORBIS_PAD_BUTTON_OPTIONS)) { cx=gSpawnX; cy=gSpawnY; cz=gSpawnZ; vy=0.f; }
 
             float drawX = cx, drawY = cy, drawZ = cz, drawYaw = yaw, drawPitch = pitch;
+            // updateDoorRot: smooth door swing + X button toggle
+            for (size_t di = 0; di < gDoors.size(); di++) {
+                DoorState& ds = gDoors[di];
+                float diff = ds.target - ds.angle;
+                if (fabsf(diff) > 0.01f) {
+                    ds.angle += diff * 0.14f;
+                    float ca = cosf(ds.angle), sa = sinf(ds.angle);
+                    const float* bm = ds.baseModel;
+                    float* om = gInst[ds.instIdx].model;
+                    // Rotate around local Y axis while keeping exact world pivot
+                    om[0] = bm[0]*ca + bm[8]*sa;  om[1] = bm[1]*ca + bm[9]*sa;  om[2] = bm[2]*ca + bm[10]*sa; om[3] = bm[3];
+                    om[4] = bm[4];                om[5] = bm[5];                om[6] = bm[6];                om[7] = bm[7];
+                    om[8] = -bm[0]*sa + bm[8]*ca; om[9] = -bm[1]*sa + bm[9]*ca; om[10] = -bm[2]*sa + bm[10]*ca; om[11] = bm[11];
+                    om[12] = bm[12]; om[13] = bm[13]; om[14] = bm[14]; om[15] = bm[15];
+                }
+                gInstIsOpenDoor[ds.instIdx] = (fabsf(ds.angle) > 0.45f) ? 1 : 0;
+            }
+            if (wakeTimer <= 0 && (edge & ORBIS_PAD_BUTTON_CROSS)) {
+                int best = -1; float bestD2 = 6.5f * 6.5f;
+                for (size_t di = 0; di < gDoors.size(); di++) {
+                    const float* bm = gDoors[di].baseModel;
+                    float ddx = bm[12] - cx, ddy = bm[13] - (cy - 2.0f), ddz = bm[14] - cz;
+                    float d2 = ddx*ddx + ddy*ddy*0.25f + ddz*ddz;
+                    if (d2 < bestD2) { bestD2 = d2; best = (int)di; }
+                }
+                if (best >= 0) {
+                    gDoors[best].target = (gDoors[best].target > 0.5f) ? 0.f : 1.57f;
+                    gSfxTrig.store(2);
+                }
+            }
             if (wakeTimer > 0) {
                 wakeTimer--;
                 if (edge & ORBIS_PAD_BUTTON_CROSS) wakeTimer = 0;
                 // BedCam1 offset relative to PlayerOutsideBed1
-                float bx = gSpawnX - 1.94f, by = gSpawnY - 1.35f, bz = gSpawnZ - 0.66f;
+                float bx = gHasBedCam ? gBedCamX : (gSpawnX - 1.94f), by = gHasBedCam ? gBedCamY : (gSpawnY - 1.35f), bz = gHasBedCam ? gBedCamZ : (gSpawnZ - 0.66f);
                 float t = 1.0f;
                 if (wakeTimer > 90) t = 0.0f;
                 else t = (90.0f - wakeTimer) / 90.0f;
