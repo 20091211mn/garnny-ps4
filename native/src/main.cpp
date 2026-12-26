@@ -486,7 +486,7 @@ static void drawHouse3D(float cx, float cy, float cz, float yaw, float pitch, co
 int main(void) {
     mkdir("/data/granny", 0777);
     remove(LOG_FILE);
-    glog("=== Granny PS4 (Build #50 - Sharper 512 Textures + Less Obstacles + Granny AI) ===");
+    glog("=== Granny PS4 (Build #52 - Same-Floor Door Targeting + Granny Face Fix) ===");
     if (!initPiglet()) { glog("init failed"); for(;;) sceKernelUsleep(100000); }
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE);
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_PAD);
@@ -513,7 +513,7 @@ int main(void) {
 
     // Real 3D Granny instance (injected last by pack_house.py, mesh_pid=800)
     int gGrannyInst = (gInst.size() >= 2) ? (int)(gInst.size() - 1) : -1;
-    float grX = gSpawnX + 8.0f, grY = gSpawnY - 4.6f, grZ = gSpawnZ - 14.0f, grYaw = 0.f;
+    float grX = gSpawnX + 8.0f, grY = gSpawnY - 4.6f, grZ = gSpawnZ - 14.0f, grYaw = 0.f, grBob = 0.f;
     float grBase[16];
     if (gGrannyInst >= 0) {
         memcpy(grBase, gInst[gGrannyInst].model, sizeof(float) * 16);
@@ -633,7 +633,8 @@ int main(void) {
                 for (size_t di = 0; di < gDoors.size(); di++) {
                     const DoorState& d = gDoors[di];
                     float ddx = d.cx0 - cx, ddy = d.cy0 - (cy - 2.0f), ddz = d.cz0 - cz;
-                    float d2 = ddx*ddx + ddy*ddy*0.20f + ddz*ddz;
+                    if (fabsf(ddy) > 3.2f) continue;
+                    float d2 = ddx*ddx + ddy*ddy*1.5f + ddz*ddz;
                     if (d2 > 11.0f * 11.0f) continue;
                     float dist = sqrtf(d2);
                     float dot = (dist > 0.01f) ? (ddx*fdx + ddz*fdz) / dist : 1.0f;
@@ -682,7 +683,8 @@ int main(void) {
                         float my = (ic.y0 + ic.y1) * 0.5f;
                         float mz = (ic.z0 + ic.z1) * 0.5f;
                         float rx = mx - cx, ry = my - (cy - 2.0f), rz = mz - cz;
-                        float dist2 = rx*rx + ry*ry*0.15f + rz*rz;
+                        if (fabsf(ry) > 3.8f) continue;
+                        float dist2 = rx*rx + ry*ry*1.2f + rz*rz;
                         if (dist2 > 9.0f * 9.0f) continue;
                         float dist = sqrtf(dist2);
                         float dot = (dist > 0.01f) ? (rx*fdx + rz*fdz) / dist : 1.0f;
@@ -737,7 +739,8 @@ int main(void) {
                     float spd = 0.032f; // slow steady stalk speed (~1.9 m/s)
                     grX += (toX / dist) * spd;
                     grZ += (toZ / dist) * spd;
-                    grYaw = atan2f(toX, toZ);
+                    grYaw = atan2f(toX, toZ) + 1.5708f;
+                    grBob += 0.14f;
                 }
                 float gFloor = grY;
                 if (findFloorY(grX, grY + 1.0f, grZ, gFloor)) grY = gFloor;
@@ -746,7 +749,7 @@ int main(void) {
                 float Rg[16];
                 m4rotY(Rg, grYaw);
                 m4mul(Rg, grBase, gm);
-                gm[12] = grX; gm[13] = grY; gm[14] = grZ; gm[15] = 1.0f;
+                gm[12] = grX; gm[13] = grY + fabsf(sinf(grBob)) * 0.10f; gm[14] = grZ; gm[15] = 1.0f;
             }
 
             drawHouse3D(drawX, drawY, drawZ, drawYaw, drawPitch, P);
