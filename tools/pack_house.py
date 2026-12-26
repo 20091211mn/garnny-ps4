@@ -223,7 +223,7 @@ def get_mesh_idx(mpid):
     except Exception:
         return -1
 
-TEX_SIZE = 512
+TEX_SIZE = 256
 tex_map = {}
 tex_list = []
 MAX_TEX = 400
