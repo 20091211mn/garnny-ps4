@@ -131,6 +131,7 @@ static std::vector<SceneInst> gInst;
 static std::vector<AABB> gCols;
 static std::vector<DoorState> gDoors;
 static std::vector<uint8_t> gInstIsOpenDoor;
+static std::vector<uint8_t> gInstHidden;
 static std::vector<ColTri> gFloorTris;
 static std::vector<ColTri> gWallTris;
 static std::vector<InstCol> gInstCols;
@@ -267,6 +268,7 @@ static bool hitWallTris(float x, float feetY, float z, float rad) {
         if (!ic.wCount) continue;
         // Skip collision immediately for any open door/drawer!
         if (ic.instIdx < gInstIsOpenDoor.size() && gInstIsOpenDoor[ic.instIdx]) continue;
+        if (ic.instIdx < gInstHidden.size() && gInstHidden[ic.instIdx]) continue;
         if (x+rad < ic.x0 || x-rad > ic.x1 || z+rad < ic.z0 || z-rad > ic.z1) continue;
         if (ic.y1 < yLo || ic.y0 > yHi) continue;
         for (uint32_t j = 0; j < ic.wCount; j++) {
@@ -336,6 +338,7 @@ static bool loadSceneBin(const char* path) {
     // Optional GEXT footer (real level3 BedCam1 + GrannyPos + Doors/Drawers)
     gDoors.clear();
     gInstIsOpenDoor.assign(nInst, 0);
+    gInstHidden.assign(nInst, 0);
     gHasBedCam = false;
     char gmagic[4] = {0};
     if (fread(gmagic, 1, 4, fp) == 4 && memcmp(gmagic, "GEXT", 4) == 0) {
@@ -464,6 +467,7 @@ static void drawHouse3D(float cx, float cy, float cz, float yaw, float pitch, co
     glEnableVertexAttribArray(aPos); glEnableVertexAttribArray(aTex);
     GLuint lastTex = 0;
     for (size_t i=0; i<gInst.size(); i++) {
+        if (i < gInstHidden.size() && gInstHidden[i]) continue;
         const SceneInst& in = gInst[i];
         if (in.meshIdx < 0 || (size_t)in.meshIdx >= gMeshes.size()) continue;
         const GpuMesh& m = gMeshes[in.meshIdx];
@@ -481,7 +485,7 @@ static void drawHouse3D(float cx, float cy, float cz, float yaw, float pitch, co
 int main(void) {
     mkdir("/data/granny", 0777);
     remove(LOG_FILE);
-    glog("=== Granny PS4 (Clean Build #45 - Open Doors Remove Collision + R2 Unstuck + L2 Sprint) ===");
+    glog("=== Granny PS4 (Build #46 - Fix Square Open-All + Triangle Remove Obstacle + Clear Door Log) ===");
     if (!initPiglet()) { glog("init failed"); for(;;) sceKernelUsleep(100000); }
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE);
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_PAD);
@@ -586,6 +590,8 @@ int main(void) {
             }
             if (wakeTimer <= 0 && (edge & ORBIS_PAD_BUTTON_OPTIONS)) {
                 eyeH = 4.6f; cx=gSpawnX; cy=gSpawnY; cz=gSpawnZ; vy=0.f;
+                for (size_t hi = 0; hi < gInstHidden.size(); hi++) gInstHidden[hi] = 0;
+                glog("RESET_SPAWN_AND_RESTORE_OBSTACLES");
             }
 
             // Smooth door/drawer swing + INSTANT open-door collision removal
@@ -601,9 +607,9 @@ int main(void) {
                     om[0] = bm[0]*ca + bm[8]*sa;  om[1] = bm[1]*ca + bm[9]*sa;  om[2] = bm[2]*ca + bm[10]*sa; om[3] = bm[3];
                     om[4] = bm[4];                om[5] = bm[5];                om[6] = bm[6];                om[7] = bm[7];
                     om[8] = -bm[0]*sa + bm[8]*ca; om[9] = -bm[1]*sa + bm[9]*ca; om[10] = -bm[2]*sa + bm[10]*ca; om[11] = bm[11];
-                    om[12] = bm[12] + bm[0] * (openAmt * 2.5f);
+                    om[12] = bm[12] + bm[0] * (openAmt * 4.0f);
                     om[13] = bm[13];
-                    om[14] = bm[14] + bm[2] * (openAmt * 2.5f);
+                    om[14] = bm[14] + bm[2] * (openAmt * 4.0f);
                     om[15] = bm[15];
                 }
                 gInstIsOpenDoor[ds.instIdx] = (ds.target > 0.5f || fabsf(ds.angle) > 0.20f) ? 1 : 0;
@@ -627,16 +633,54 @@ int main(void) {
                     gSfxTrig.store(2);
                 }
                 if (wakeTimer <= 0 && (edge & ORBIS_PAD_BUTTON_SQUARE)) {
-                    int toggled = 0;
+                    int opened = 0;
                     for (size_t di = 0; di < gDoors.size(); di++) {
                         const DoorState& d = gDoors[di];
                         float ddx = d.cx0 - cx, ddy = d.cy0 - (cy - 2.0f), ddz = d.cz0 - cz;
-                        if (ddx*ddx + ddy*ddy*0.20f + ddz*ddz < 16.0f * 16.0f) {
-                            gDoors[di].target = (gDoors[di].target > 0.5f) ? 0.f : 1.57f;
-                            toggled++;
+                        if (ddx*ddx + ddy*ddy*0.20f + ddz*ddz < 18.0f * 18.0f) {
+                            gDoors[di].target = 1.57f;
+                            gInstIsOpenDoor[d.instIdx] = 1;
+                            opened++;
                         }
                     }
-                    if (toggled > 0) { glog("DOORS_BATCH toggled=%d", toggled); gSfxTrig.store(2); }
+                    if (opened > 0) { glog("DOORS_OPEN_ALL opened=%d", opened); gSfxTrig.store(2); }
+                }
+                if (wakeTimer <= 0 && (edge & ORBIS_PAD_BUTTON_TRIANGLE)) {
+                    float fdx = -sinf(yaw), fdz = cosf(yaw);
+                    int bestInst = -1;
+                    float bestScore = 1e9f;
+                    float bestSx = 0.f, bestSy = 0.f, bestSz = 0.f;
+                    for (size_t i = 0; i < gInstCols.size(); i++) {
+                        const InstCol& ic = gInstCols[i];
+                        if (!ic.wCount) continue;
+                        if (ic.instIdx >= gInstHidden.size() || gInstHidden[ic.instIdx]) continue;
+                        float sx = ic.x1 - ic.x0, sy = ic.y1 - ic.y0, sz = ic.z1 - ic.z0;
+                        // Protect giant outer room/house shells so the whole house doesn't vanish
+                        if (sx > 12.0f || sz > 12.0f) continue;
+                        float mx = (ic.x0 + ic.x1) * 0.5f;
+                        float my = (ic.y0 + ic.y1) * 0.5f;
+                        float mz = (ic.z0 + ic.z1) * 0.5f;
+                        float rx = mx - cx, ry = my - (cy - 2.0f), rz = mz - cz;
+                        float dist2 = rx*rx + ry*ry*0.15f + rz*rz;
+                        if (dist2 > 9.0f * 9.0f) continue;
+                        float dist = sqrtf(dist2);
+                        float dot = (dist > 0.01f) ? (rx*fdx + rz*fdz) / dist : 1.0f;
+                        if (dot < -0.1f) continue;
+                        float score = dist - dot * 1.5f;
+                        if (score < bestScore) {
+                            bestScore = score; bestInst = (int)ic.instIdx;
+                            bestSx = sx; bestSy = sy; bestSz = sz;
+                        }
+                    }
+                    if (bestInst >= 0) {
+                        gInstHidden[bestInst] = 1;
+                        gInstIsOpenDoor[bestInst] = 1;
+                        glog("REMOVE_OBS inst=%d size=(%.2f,%.2f,%.2f) pos=(%.2f,%.2f,%.2f)",
+                             bestInst, bestSx, bestSy, bestSz, cx, cy, cz);
+                        gSfxTrig.store(2);
+                    } else {
+                        glog("REMOVE_OBS none_found pos=(%.2f,%.2f,%.2f)", cx, cy, cz);
+                    }
                 }
             }
 
