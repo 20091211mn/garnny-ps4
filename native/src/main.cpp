@@ -17,6 +17,12 @@
 #include <orbis/Pad.h>
 #include <orbis/UserService.h>
 #include <orbis/AudioOut.h>
+#ifndef ORBIS_PAD_BUTTON_L3
+#define ORBIS_PAD_BUTTON_L3 0x0002
+#endif
+#ifndef ORBIS_PAD_BUTTON_R3
+#define ORBIS_PAD_BUTTON_R3 0x0004
+#endif
 
 static const char* assetPath(const char* appPath) {
     static char bufs[4][256];
@@ -306,8 +312,10 @@ static bool loadSceneBin(const char* path) {
     fread(&gSpawnX,4,1,fp); fread(&gSpawnY,4,1,fp); fread(&gSpawnZ,4,1,fp);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     gTex.resize(nTex, 0); std::vector<uint8_t> tbuf;
+    uint32_t nHdTex = 0;
     for (uint32_t i=0; i<nTex; i++) {
         uint32_t tw=0, th=0; fread(&tw,4,1,fp); fread(&th,4,1,fp);
+        if (tw >= 512 || th >= 512) nHdTex++;
         size_t nb = (size_t)tw * th * 4; tbuf.resize(nb);
         if (fread(tbuf.data(),1,nb,fp) != nb) break;
         GLuint id=0; glGenTextures(1,&id); glBindTexture(GL_TEXTURE_2D,id);
@@ -318,6 +326,8 @@ static bool loadSceneBin(const char* path) {
         glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,(GLsizei)tw,(GLsizei)th,0,GL_RGBA,GL_UNSIGNED_BYTE,tbuf.data());
         gTex[i]=id;
     }
+    { std::vector<uint8_t>().swap(tbuf); }
+    glog("TEX_LOADED total=%u hd512=%u", nTex, nHdTex);
     gMeshes.resize(nMesh, {0,0});
     std::vector<std::vector<float>> cpuMeshes(nMesh);
     for (uint32_t i=0; i<nMesh; i++) {
@@ -362,6 +372,7 @@ static bool loadSceneBin(const char* path) {
     }
     fclose(fp);
     buildMeshColliders(cpuMeshes);
+    { std::vector<std::vector<float>>().swap(cpuMeshes); }
     glog("scene tex=%u mesh=%u inst=%u", nTex, nMesh, nInst);
     return nInst > 0;
 }
@@ -373,7 +384,7 @@ static bool initPiglet() {
     if ((int)sceKernelLoadStartModule((pre+"libScePrecompiledShaders.sprx").c_str(),0,NULL,0,NULL,&mret)<0) return false;
     OrbisPglConfig c; memset(&c,0,sizeof(c)); c.size=sizeof(c);
     c.flags=ORBIS_PGL_FLAGS_USE_COMPOSITE_EXT|ORBIS_PGL_FLAGS_USE_FLEXIBLE_MEMORY|0x60; c.processOrder=1;
-    c.systemSharedMemorySize=250*1024*1024; c.videoSharedMemorySize=512*1024*1024; c.maxMappedFlexibleMemory=170*1024*1024;
+    c.systemSharedMemorySize=384*1024*1024; c.videoSharedMemorySize=768*1024*1024; c.maxMappedFlexibleMemory=256*1024*1024;
     c.drawCommandBufferSize=4*1024*1024; c.lcueResourceBufferSize=4*1024*1024;
     c.dbgPosCmd_0x40=OUT_W; c.dbgPosCmd_0x44=OUT_H; c.unk_0x5C=2;
     if (!scePigletSetConfigurationVSH(&c)) return false;
@@ -486,7 +497,7 @@ static void drawHouse3D(float cx, float cy, float cz, float yaw, float pitch, co
 int main(void) {
     mkdir("/data/granny", 0777);
     remove(LOG_FILE);
-    glog("=== Granny PS4 (Build #52 - Same-Floor Door Targeting + Granny Face Fix) ===");
+    glog("=== Granny PS4 (Build #53 - MEGA: Adaptive 512 HD + Day 1-5 + Stealth + R3 NoClip + L3 Freeze) ===");
     if (!initPiglet()) { glog("init failed"); for(;;) sceKernelUsleep(100000); }
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE);
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_PAD);
@@ -515,6 +526,12 @@ int main(void) {
     int gGrannyInst = (gInst.size() >= 2) ? (int)(gInst.size() - 1) : -1;
     float grX = gSpawnX + 8.0f, grY = gSpawnY - 4.6f, grZ = gSpawnZ - 14.0f, grYaw = 0.f, grBob = 0.f;
     float grBase[16];
+    int gDay = 1;
+    int caughtTimer = 0;
+    bool gNoClip = false;
+    bool gGrannyFrozen = false;
+    float curFov = 1.10f;
+    float shakePhase = 0.f;
     if (gGrannyInst >= 0) {
         memcpy(grBase, gInst[gGrannyInst].model, sizeof(float) * 16);
         glog("GRANNY_AI_INIT inst=%d start=(%.2f,%.2f,%.2f)", gGrannyInst, grX, grY, grZ);
@@ -538,8 +555,10 @@ int main(void) {
                 gSfxTrig.store(2);
                 if (menuSel == 0) {
                     state = 2; gAudioMode.store(2); dayBanner = 190; wakeTimer = 150;
+                    gDay = 1; caughtTimer = 0; gNoClip = false; gGrannyFrozen = false;
                     eyeH = 4.6f;
                     cx = gSpawnX; cy = gSpawnY; cz = gSpawnZ; yaw = 0.f; pitch = 0.f; vy = 0.f;
+                    grX = gSpawnX + 8.0f; grY = gSpawnY - 4.6f; grZ = gSpawnZ - 14.0f;
                 } else if (menuSel == 1) {
                     gAudioOn.store(!gAudioOn.load());
                 }
@@ -563,6 +582,16 @@ int main(void) {
                 glog("R2_NUDGE pos=(%.2f,%.2f,%.2f)", cx, cy, cz);
                 gSfxTrig.store(2);
             }
+            if (wakeTimer <= 0 && (edge & ORBIS_PAD_BUTTON_R3)) {
+                gNoClip = !gNoClip;
+                glog("NOCLIP=%d pos=(%.2f,%.2f,%.2f)", gNoClip ? 1 : 0, cx, cy, cz);
+                gSfxTrig.store(2);
+            }
+            if (wakeTimer <= 0 && (edge & ORBIS_PAD_BUTTON_L3)) {
+                gGrannyFrozen = !gGrannyFrozen;
+                glog("GRANNY_FREEZE=%d", gGrannyFrozen ? 1 : 0);
+                gSfxTrig.store(2);
+            }
 
             // Exact level3 FirstPersonCharacter speeds (6.0 walk / 4.0 strafe / 2.0 crouch / 8.5 sprint)
             float sy=sinf(yaw), cyaw=cosf(yaw);
@@ -577,10 +606,14 @@ int main(void) {
             float feetY = cy - eyeH;
 
             // Wall sliding collision (radius 0.28 so doorways feel wide & clean)
-            if (!hitWallTris(cx + dx, feetY, cz, 0.18f)) cx += dx;
-            else if (!hitWallTris(cx + dx * 0.5f, feetY, cz, 0.14f)) cx += dx * 0.4f;
-            if (!hitWallTris(cx, feetY, cz + dz, 0.18f)) cz += dz;
-            else if (!hitWallTris(cx, feetY, cz + dz * 0.5f, 0.14f)) cz += dz * 0.4f;
+            if (gNoClip) {
+                cx += dx; cz += dz;
+            } else {
+                if (!hitWallTris(cx + dx, feetY, cz, 0.18f)) cx += dx;
+                else if (!hitWallTris(cx + dx * 0.5f, feetY, cz, 0.14f)) cx += dx * 0.4f;
+                if (!hitWallTris(cx, feetY, cz + dz, 0.18f)) cz += dz;
+                else if (!hitWallTris(cx, feetY, cz + dz * 0.5f, 0.14f)) cz += dz * 0.4f;
+            }
 
             // Gravity & floor snapping
             float floorY = 0.f;
@@ -600,8 +633,10 @@ int main(void) {
             }
             if (wakeTimer <= 0 && (edge & ORBIS_PAD_BUTTON_OPTIONS)) {
                 eyeH = 4.6f; cx=gSpawnX; cy=gSpawnY; cz=gSpawnZ; vy=0.f;
+                gDay = 1; caughtTimer = 0; gNoClip = false; gGrannyFrozen = false;
+                grX = gSpawnX + 8.0f; grY = gSpawnY - 4.6f; grZ = gSpawnZ - 14.0f;
                 for (size_t hi = 0; hi < gInstHidden.size(); hi++) gInstHidden[hi] = 0;
-                glog("RESET_SPAWN_AND_RESTORE_OBSTACLES");
+                glog("RESET_FULL_GAME_AND_OBSTACLES");
             }
 
             // Authentic local-space hinge rotation (matches Unity Animator curves from door_exact_angles.txt)
@@ -731,16 +766,32 @@ int main(void) {
                 drawY = cy + bob;
             }
 
-            // Update real 3D Granny AI (smooth slow chase toward player along floor)
+            // Dynamic sprint FOV punch + panic camera shake when Granny is close
+            bool isMoving = (fabsf(lx) > 0.15f || fabsf(ly) > 0.15f);
+            bool isSprinting = isMoving && (b & ORBIS_PAD_BUTTON_L2) && !(b & ORBIS_PAD_BUTTON_L1);
+            float targetFov = isSprinting ? 1.20f : ((b & ORBIS_PAD_BUTTON_L1) ? 1.04f : 1.10f);
+            curFov += (targetFov - curFov) * 0.12f;
+            m4persp(P, curFov, (float)OUT_W/(float)OUT_H, 0.1f, 600.f);
+
+            // Real 3D Granny AI: stealth (L1 crouch shrinks hearing), sprint noise, Day 1-5 speed scaling, catch loop
+            float grannyDist = 999.f;
             if (wakeTimer <= 0 && gGrannyInst >= 0 && gGrannyInst < (int)gInst.size()) {
                 float toX = cx - grX, toZ = cz - grZ;
-                float dist = sqrtf(toX*toX + toZ*toZ);
-                if (dist > 2.8f && dist < 80.0f) {
-                    float spd = 0.032f; // slow steady stalk speed (~1.9 m/s)
-                    grX += (toX / dist) * spd;
-                    grZ += (toZ / dist) * spd;
-                    grYaw = atan2f(toX, toZ) + 1.5708f;
-                    grBob += 0.14f;
+                grannyDist = sqrtf(toX*toX + toZ*toZ);
+                if (!gGrannyFrozen && caughtTimer <= 0) {
+                    float detectRange = isSprinting ? 95.0f : ((b & ORBIS_PAD_BUTTON_L1) ? 16.0f : 55.0f);
+                    if (grannyDist > 2.2f && grannyDist < detectRange) {
+                        float spd = (1.6f + (gDay - 1) * 0.32f) / 60.0f;
+                        if (isSprinting) spd *= 1.18f;
+                        grX += (toX / grannyDist) * spd;
+                        grZ += (toZ / grannyDist) * spd;
+                        grYaw = atan2f(toX, toZ) + 1.5708f;
+                        grBob += 0.15f;
+                    } else if (grannyDist <= 2.2f && !gNoClip) {
+                        caughtTimer = 85;
+                        gSfxTrig.store(2);
+                        glog("GRANNY_CAUGHT day=%d pos=(%.2f,%.2f,%.2f)", gDay, cx, cy, cz);
+                    }
                 }
                 float gFloor = grY;
                 if (findFloorY(grX, grY + 1.0f, grZ, gFloor)) grY = gFloor;
@@ -752,6 +803,31 @@ int main(void) {
                 gm[12] = grX; gm[13] = grY + fabsf(sinf(grBob)) * 0.10f; gm[14] = grZ; gm[15] = 1.0f;
             }
 
+            if (caughtTimer > 0) {
+                caughtTimer--;
+                shakePhase += 0.9f;
+                drawX += sinf(shakePhase * 3.1f) * 0.18f;
+                drawY += cosf(shakePhase * 4.3f) * 0.14f;
+                drawPitch += sinf(shakePhase * 2.5f) * 0.08f;
+                if (caughtTimer == 0) {
+                    if (gDay >= 5) {
+                        glog("GAME_OVER_DAY_5 -> MENU");
+                        state = 1; gDay = 1;
+                    } else {
+                        gDay++;
+                        glog("NEXT_DAY day=%d", gDay);
+                        wakeTimer = 140; dayBanner = 160;
+                        eyeH = 4.6f; cx = gSpawnX; cy = gSpawnY; cz = gSpawnZ; vy = 0.f;
+                        grX = gSpawnX + 12.0f; grY = gSpawnY - 4.6f; grZ = gSpawnZ - 18.0f;
+                    }
+                }
+            } else if (!gGrannyFrozen && wakeTimer <= 0 && grannyDist < 9.0f) {
+                float intensity = (9.0f - grannyDist) / 9.0f;
+                shakePhase += 0.35f;
+                drawX += sinf(shakePhase * 2.3f) * 0.04f * intensity;
+                drawY += cosf(shakePhase * 3.7f) * 0.03f * intensity;
+            }
+
             drawHouse3D(drawX, drawY, drawZ, drawYaw, drawPitch, P);
             if (dayBanner > 0) {
                 dayBanner--;
@@ -760,6 +836,11 @@ int main(void) {
                 drawQuadVBO(gDotVBO, gDefaultTex, false);
                 if (nearDoor) {
                     glViewport(OUT_W/2 - 10, OUT_H/2 - 10, 20, 20);
+                    drawQuadVBO(gQuadVBO, gDefaultTex, false);
+                    glViewport(0, 0, OUT_W, OUT_H);
+                } else if (!gGrannyFrozen && grannyDist < 10.0f) {
+                    int ps = 8 + (int)((10.0f - grannyDist) * 1.4f + fabsf(sinf(shakePhase)) * 6.0f);
+                    glViewport(OUT_W/2 - ps/2, OUT_H/2 - ps/2, ps, ps);
                     drawQuadVBO(gQuadVBO, gDefaultTex, false);
                     glViewport(0, 0, OUT_W, OUT_H);
                 }

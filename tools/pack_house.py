@@ -224,13 +224,17 @@ def get_mesh_idx(mpid):
         return -1
 
 TEX_SIZE = 256
+HD_TEX_SIZE = 512
+HD_BUDGET = 40
+hd_used = 0
+hd_keys = ("granny", "wall", "floor", "wood", "door", "plaster", "golv", "brick", "carpet", "rug", "bed", "kitchen", "ceil", "roof", "metal", "tile", "dirt", "stone")
 tex_map = {}
-tex_list = []
+tex_list = []   # list of (tw, th, bytes)
 MAX_TEX = 400
 
 tex_errs = 0
 def get_tex_idx(mat_pptr):
-    global tex_errs
+    global tex_errs, hd_used
     if mat_pptr is None: return -1
     try:
         mat = mat_pptr.read()
@@ -243,9 +247,15 @@ def get_tex_idx(mat_pptr):
                 tname = getattr(t, "m_Name", "") or str(int(tp.path_id))
                 if tname in tex_map: return tex_map[tname]
                 if len(tex_list) >= MAX_TEX: return -1
-                img = t.image.convert("RGBA").resize((TEX_SIZE, TEX_SIZE), Image.LANCZOS)
+                raw_img = t.image.convert("RGBA")
+                nl = tname.lower()
+                want_hd = (hd_used < HD_BUDGET) and (raw_img.width >= 512 or raw_img.height >= 512) and any(k in nl for k in hd_keys)
+                ts = HD_TEX_SIZE if want_hd else TEX_SIZE
+                if want_hd:
+                    hd_used += 1
+                img = raw_img.resize((ts, ts), Image.LANCZOS)
                 tex_map[tname] = len(tex_list)
-                tex_list.append(img.tobytes())
+                tex_list.append((ts, ts, img.tobytes()))
                 if len(tex_list) <= 3: print(f"TEX_OK[{len(tex_list)-1}]={tname}", flush=True)
                 return tex_map[tname]
     except Exception as e:
@@ -319,9 +329,10 @@ else:
 os.makedirs(os.path.dirname(out_bin), exist_ok=True)
 with open(out_bin, "wb") as f:
     f.write(struct.pack("<4sIIIfff", b"GHSE", len(tex_list), len(mesh_list), len(instances), sx, sy, sz))
-    for rgba in tex_list:
-        f.write(struct.pack("<II", TEX_SIZE, TEX_SIZE))
+    for tw, th, rgba in tex_list:
+        f.write(struct.pack("<II", tw, th))
         f.write(rgba)
+    print(f"TEX_HD_USED={hd_used}/{len(tex_list)}", flush=True)
     for verts in mesh_list:
         f.write(struct.pack("<I", len(verts) // 5))
         f.write(struct.pack(f"<{len(verts)}f", *verts))
