@@ -113,6 +113,7 @@ transforms_by_tid = {}
 transforms_by_gid = {}
 mesh_filters = {}
 mesh_renderers = {}
+skinned_renderers = {}  # gid -> (mpid, mat_pptr)
 go_names = {}
 go_active = {}
 
@@ -157,6 +158,12 @@ for obj in env.objects:
             if d.m_Materials:
                 if getattr(d.m_Materials[0], "path_id", 0) != 0:
                     mesh_renderers[gid] = d.m_Materials[0]
+        elif tn == "SkinnedMeshRenderer":
+            gid = int(d.m_GameObject.path_id)
+            mpid = int(getattr(d.m_Mesh, "path_id", 0))
+            matp = d.m_Materials[0] if (d.m_Materials and getattr(d.m_Materials[0], "path_id", 0) != 0) else None
+            if mpid != 0:
+                skinned_renderers[gid] = (mpid, matp)
     except Exception:
         pass
 
@@ -268,6 +275,29 @@ for gid, mpid in mesh_filters.items():
     instances.append((mi, ti, wmat)); inst_gids.append(gid)
     pos_xs.append(wx); pos_ys.append(wy); pos_zs.append(wz)
 
+# Inject authentic SkinnedMeshRenderer Granny model (mesh_pid=800) right into scene
+granny_added = 0
+for gid, (mpid, matp) in skinned_renderers.items():
+    nm = (go_names.get(gid, "") or "").lower()
+    if nm != "granny" and mpid != 800:
+        continue
+    if gid not in tid_by_gid:
+        continue
+    wmat = get_world(tid_by_gid[gid])
+    wx, wy, wz = wmat[12], wmat[13], wmat[14]
+    if not (math.isfinite(wx) and math.isfinite(wy) and math.isfinite(wz)):
+        continue
+    mi = get_mesh_idx(mpid)
+    if mi < 0:
+        print(f"GRANNY_MESH_FAIL gid={gid} mpid={mpid}", flush=True)
+        continue
+    ti = get_tex_idx(matp)
+    instances.append((mi, ti, wmat)); inst_gids.append(gid)
+    granny_added += 1
+    print(f"GRANNY_MESH_OK gid={gid} mpid={mpid} tex={ti} pos=({wx:.2f},{wy:.2f},{wz:.2f})", flush=True)
+if granny_added == 0:
+    print("GRANNY_MESH_WARN none_added", flush=True)
+
 if pos_xs:
     pos_xs.sort(); pos_ys.sort(); pos_zs.sort()
     mid = len(pos_xs) // 2
@@ -324,7 +354,7 @@ with open(out_bin, "wb") as f:
     if "inst_gids" in locals() and len(inst_gids) == len(instances):
         for _ii, _gid in enumerate(inst_gids):
             _nm = _go_names.get(_gid, "").lower()
-            if ("door" in _nm or "drawer" in _nm) and not any(bad in _nm for bad in ("frame", "trigger", "lock", "keypad", "plank", "handle", "knob", "bar", "sensor", "stopper")):
+            if any(good in _nm for good in ("door", "puerta", "drawer", "lucka", "baklucka", "planka")) and not any(bad in _nm for bad in ("frame", "trigger", "lock", "keypad", "handle", "knob", "sensor", "stopper", "button", "text", "parent", "holder", "all_")):
                 _door_idxs.append(_ii)
     f.write(struct.pack("<4s6fI", b"GEXT", _bed_x, _bed_y, _bed_z, _gr_x, _gr_y, _gr_z, len(_door_idxs)))
     for _ii in _door_idxs:
