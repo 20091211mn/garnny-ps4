@@ -62,6 +62,7 @@ static void m4persp(float* m, float fov, float asp, float zn, float zf) {
 }
 static void m4rotY(float* m, float a) { m4id(m); float c=cosf(a),s=sinf(a); m[0]=c; m[2]=-s; m[8]=s; m[10]=c; }
 static void m4rotX(float* m, float a) { m4id(m); float c=cosf(a),s=sinf(a); m[5]=c; m[6]=s; m[9]=-s; m[10]=c; }
+static void m4rotZ(float* m, float a) { m4id(m); float c=cosf(a),s=sinf(a); m[0]=c; m[1]=s; m[4]=-s; m[5]=c; }
 static void m4trans(float* m, float x, float y, float z) { m4id(m); m[12]=x; m[13]=y; m[14]=z; }
 
 // ---- Audio Mixer (SceAudioOut) ----
@@ -485,7 +486,7 @@ static void drawHouse3D(float cx, float cy, float cz, float yaw, float pitch, co
 int main(void) {
     mkdir("/data/granny", 0777);
     remove(LOG_FILE);
-    glog("=== Granny PS4 (Build #48 - Crosshair Door Targeting + Open Doors Slide Clear) ===");
+    glog("=== Granny PS4 (Build #49 - Authentic Local Hinge Swing + Zero Shove) ===");
     if (!initPiglet()) { glog("init failed"); for(;;) sceKernelUsleep(100000); }
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE);
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_PAD);
@@ -594,23 +595,21 @@ int main(void) {
                 glog("RESET_SPAWN_AND_RESTORE_OBSTACLES");
             }
 
-            // Smooth door/drawer swing + INSTANT open-door collision removal
+            // Authentic local-space hinge rotation (matches Unity Animator curves from door_exact_angles.txt)
+            // Upright doors swing around local Y; +-90deg X-tilted doors (Door1/4/11/16) swing around local Z.
             for (size_t di = 0; di < gDoors.size(); di++) {
                 DoorState& ds = gDoors[di];
                 float diff = ds.target - ds.angle;
                 if (fabsf(diff) > 0.005f) {
-                    ds.angle += diff * 0.20f;
-                    float ca = cosf(ds.angle), sa = sinf(ds.angle);
-                    float openAmt = ds.angle / 1.57f;
+                    ds.angle += diff * 0.18f;
                     const float* bm = ds.baseModel;
                     float* om = gInst[ds.instIdx].model;
-                    om[0] = bm[0]*ca + bm[8]*sa;  om[1] = bm[1]*ca + bm[9]*sa;  om[2] = bm[2]*ca + bm[10]*sa; om[3] = bm[3];
-                    om[4] = bm[4];                om[5] = bm[5];                om[6] = bm[6];                om[7] = bm[7];
-                    om[8] = -bm[0]*sa + bm[8]*ca; om[9] = -bm[1]*sa + bm[9]*ca; om[10] = -bm[2]*sa + bm[10]*ca; om[11] = bm[11];
-                    om[12] = bm[12] + bm[0] * (openAmt * 5.0f);
-                    om[13] = bm[13];
-                    om[14] = bm[14] + bm[2] * (openAmt * 5.0f);
-                    om[15] = bm[15];
+                    float R[16];
+                    float lenZ = sqrtf(bm[8]*bm[8] + bm[9]*bm[9] + bm[10]*bm[10]);
+                    bool useLocalZ = (lenZ > 1e-4f) && (fabsf(bm[9]) / lenZ > 0.70f);
+                    if (useLocalZ) m4rotZ(R, ds.angle);
+                    else m4rotY(R, ds.angle);
+                    m4mul(bm, R, om);
                 }
                 gInstIsOpenDoor[ds.instIdx] = (ds.target > 0.5f || fabsf(ds.angle) > 0.20f) ? 1 : 0;
             }
@@ -639,7 +638,7 @@ int main(void) {
                 }
                 if (wakeTimer <= 0 && (edge & ORBIS_PAD_BUTTON_CROSS) && nearestDoor >= 0) {
                     DoorState& nd = gDoors[nearestDoor];
-                    nd.target = (nd.target > 0.5f) ? 0.f : 1.57f;
+                    nd.target = (nd.target > 0.5f) ? 0.f : 1.83f;
                     gInstIsOpenDoor[nd.instIdx] = (nd.target > 0.5f) ? 1 : 0;
                     glog("DOOR_TOGGLE idx=%d inst=%u dist=%.2f target=%.2f doorpos=(%.2f,%.2f,%.2f)",
                          nearestDoor, nd.instIdx, bestDist, nd.target, nd.cx0, nd.cy0, nd.cz0);
@@ -651,7 +650,7 @@ int main(void) {
                         const DoorState& d = gDoors[di];
                         float ddx = d.cx0 - cx, ddy = d.cy0 - (cy - 2.0f), ddz = d.cz0 - cz;
                         if (ddx*ddx + ddy*ddy*0.20f + ddz*ddz < 18.0f * 18.0f) {
-                            gDoors[di].target = 1.57f;
+                            gDoors[di].target = 1.83f;
                             gInstIsOpenDoor[d.instIdx] = 1;
                             opened++;
                         }
