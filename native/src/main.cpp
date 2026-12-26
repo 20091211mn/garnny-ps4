@@ -485,7 +485,7 @@ static void drawHouse3D(float cx, float cy, float cz, float yaw, float pitch, co
 int main(void) {
     mkdir("/data/granny", 0777);
     remove(LOG_FILE);
-    glog("=== Granny PS4 (Build #46 - Fix Square Open-All + Triangle Remove Obstacle + Clear Door Log) ===");
+    glog("=== Granny PS4 (Build #48 - Crosshair Door Targeting + Open Doors Slide Clear) ===");
     if (!initPiglet()) { glog("init failed"); for(;;) sceKernelUsleep(100000); }
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE);
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_PAD);
@@ -607,29 +607,42 @@ int main(void) {
                     om[0] = bm[0]*ca + bm[8]*sa;  om[1] = bm[1]*ca + bm[9]*sa;  om[2] = bm[2]*ca + bm[10]*sa; om[3] = bm[3];
                     om[4] = bm[4];                om[5] = bm[5];                om[6] = bm[6];                om[7] = bm[7];
                     om[8] = -bm[0]*sa + bm[8]*ca; om[9] = -bm[1]*sa + bm[9]*ca; om[10] = -bm[2]*sa + bm[10]*ca; om[11] = bm[11];
-                    om[12] = bm[12] + bm[0] * (openAmt * 4.0f);
+                    om[12] = bm[12] + bm[0] * (openAmt * 5.0f);
                     om[13] = bm[13];
-                    om[14] = bm[14] + bm[2] * (openAmt * 4.0f);
+                    om[14] = bm[14] + bm[2] * (openAmt * 5.0f);
                     om[15] = bm[15];
                 }
                 gInstIsOpenDoor[ds.instIdx] = (ds.target > 0.5f || fabsf(ds.angle) > 0.20f) ? 1 : 0;
             }
 
-            // Door interaction: X = nearest door/drawer, Square = all nearby doors (16m)
+            // Door interaction: X = door in FRONT of camera, Square = open all nearby doors (18m)
             bool nearDoor = false;
             int nearestDoor = -1;
             {
-                float bestD2 = 10.0f * 10.0f;
+                float fdx = -sinf(yaw), fdz = cosf(yaw);
+                float bestScore = 1e9f;
+                float bestDist = 0.f;
                 for (size_t di = 0; di < gDoors.size(); di++) {
                     const DoorState& d = gDoors[di];
                     float ddx = d.cx0 - cx, ddy = d.cy0 - (cy - 2.0f), ddz = d.cz0 - cz;
                     float d2 = ddx*ddx + ddy*ddy*0.20f + ddz*ddz;
-                    if (d2 < bestD2) { bestD2 = d2; nearestDoor = (int)di; nearDoor = true; }
+                    if (d2 > 11.0f * 11.0f) continue;
+                    float dist = sqrtf(d2);
+                    float dot = (dist > 0.01f) ? (ddx*fdx + ddz*fdz) / dist : 1.0f;
+                    float score = dist - dot * 3.5f;
+                    if (dot > -0.25f && score < bestScore) {
+                        bestScore = score;
+                        bestDist = dist;
+                        nearestDoor = (int)di;
+                        nearDoor = true;
+                    }
                 }
                 if (wakeTimer <= 0 && (edge & ORBIS_PAD_BUTTON_CROSS) && nearestDoor >= 0) {
-                    gDoors[nearestDoor].target = (gDoors[nearestDoor].target > 0.5f) ? 0.f : 1.57f;
-                    glog("DOOR_TOGGLE idx=%d inst=%u dist=%.2f target=%.2f",
-                         nearestDoor, gDoors[nearestDoor].instIdx, sqrtf(bestD2), gDoors[nearestDoor].target);
+                    DoorState& nd = gDoors[nearestDoor];
+                    nd.target = (nd.target > 0.5f) ? 0.f : 1.57f;
+                    gInstIsOpenDoor[nd.instIdx] = (nd.target > 0.5f) ? 1 : 0;
+                    glog("DOOR_TOGGLE idx=%d inst=%u dist=%.2f target=%.2f doorpos=(%.2f,%.2f,%.2f)",
+                         nearestDoor, nd.instIdx, bestDist, nd.target, nd.cx0, nd.cy0, nd.cz0);
                     gSfxTrig.store(2);
                 }
                 if (wakeTimer <= 0 && (edge & ORBIS_PAD_BUTTON_SQUARE)) {
@@ -666,7 +679,7 @@ int main(void) {
                         float dist = sqrtf(dist2);
                         float dot = (dist > 0.01f) ? (rx*fdx + rz*fdz) / dist : 1.0f;
                         if (dot < -0.1f) continue;
-                        float score = dist - dot * 1.5f;
+                        float score = dist - dot * 3.5f;
                         if (score < bestScore) {
                             bestScore = score; bestInst = (int)ic.instIdx;
                             bestSx = sx; bestSy = sy; bestSz = sz;
