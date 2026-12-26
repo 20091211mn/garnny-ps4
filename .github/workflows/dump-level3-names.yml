@@ -1,0 +1,82 @@
+name: Dump level3 Names and Granny Assets
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/dump-level3-names.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  dump:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install UnityPy
+        run: pip install --quiet UnityPy
+      - name: Download raw-assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p raw
+          gh release download raw-assets --dir raw --clobber
+          ls -lh raw
+      - name: Scan level3 and sharedassets3
+        run: |
+          python3 - << 'PYEOF'
+          import os, UnityPy
+          raw = "raw"
+          env = UnityPy.load(raw)
+          go_names = {}
+          skinned = []
+          clips = []
+          keys = ("granny","door","dorr","drawer","luck","garderob","wardrobe","closet","bed","trap","key","hammer","safe","padlock","plank","crossbow","car","cabinet","chest","box","gate","hatch")
+          hits = set()
+          for o in env.objects:
+              af = str(getattr(o.assets_file, "name", "") or "").lower()
+              tn = o.type.name
+              if tn == "AnimationClip":
+                  try:
+                      n = str(getattr(o.read(), "m_Name", "") or "")
+                      if n: clips.append(f"{af}: {n}")
+                  except Exception:
+                      pass
+              if "level3" in af and tn == "GameObject":
+                  try:
+                      n = str(getattr(o.read(), "m_Name", "") or "")
+                      go_names[int(o.path_id)] = n
+                      nl = n.lower()
+                      if any(k in nl for k in keys):
+                          hits.add(n)
+                  except Exception:
+                      pass
+              if tn == "SkinnedMeshRenderer" and "level3" in af:
+                  try:
+                      d = o.read()
+                      gid = int(getattr(d.m_GameObject, "path_id", 0))
+                      mpid = int(getattr(d.m_Mesh, "path_id", 0))
+                      skinned.append(f"gid={gid} mesh_pid={mpid}")
+                  except Exception:
+                      pass
+          with open("level3_report.txt", "w") as f:
+              f.write("=== SKINNED MESH RENDERERS (level3) ===\n")
+              for s in skinned:
+                  gid = int(s.split()[0].split("=")[1])
+                  f.write(f"{go_names.get(gid, '?')} ({s})\n")
+              f.write("\n=== ANIMATION CLIPS ===\n")
+              for c in sorted(set(clips))[:200]:
+                  f.write(c + "\n")
+              f.write("\n=== MATCHED LEVEL3 GAMEOBJECTS ===\n")
+              for h in sorted(hits):
+                  f.write(h + "\n")
+          print("REPORT_LINES", sum(1 for _ in open("level3_report.txt")))
+          PYEOF
+      - name: Upload report
+        uses: actions/upload-artifact@v4
+        with:
+          name: level3-report
+          path: level3_report.txt
