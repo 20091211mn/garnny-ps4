@@ -486,7 +486,7 @@ static void drawHouse3D(float cx, float cy, float cz, float yaw, float pitch, co
 int main(void) {
     mkdir("/data/granny", 0777);
     remove(LOG_FILE);
-    glog("=== Granny PS4 (Build #49 - Authentic Local Hinge Swing + Zero Shove) ===");
+    glog("=== Granny PS4 (Build #50 - Sharper 512 Textures + Less Obstacles + Granny AI) ===");
     if (!initPiglet()) { glog("init failed"); for(;;) sceKernelUsleep(100000); }
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE);
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_PAD);
@@ -510,6 +510,15 @@ int main(void) {
     float walkBob = 0.f, eyeH = 4.6f;
     float cx=gSpawnX, cy=gSpawnY, cz=gSpawnZ, yaw=0.f, pitch=0.f, vy=0.f;
     float P[16]; m4persp(P, 1.1f, (float)OUT_W/(float)OUT_H, 0.1f, 600.f);
+
+    // Real 3D Granny instance (injected last by pack_house.py, mesh_pid=800)
+    int gGrannyInst = (gInst.size() >= 2) ? (int)(gInst.size() - 1) : -1;
+    float grX = gSpawnX + 8.0f, grY = gSpawnY - 4.6f, grZ = gSpawnZ - 14.0f, grYaw = 0.f;
+    float grBase[16];
+    if (gGrannyInst >= 0) {
+        memcpy(grBase, gInst[gGrannyInst].model, sizeof(float) * 16);
+        glog("GRANNY_AI_INIT inst=%d start=(%.2f,%.2f,%.2f)", gGrannyInst, grX, grY, grZ);
+    }
 
     uint32_t prevBtn = 0;
     for (;;) {
@@ -568,10 +577,10 @@ int main(void) {
             float feetY = cy - eyeH;
 
             // Wall sliding collision (radius 0.28 so doorways feel wide & clean)
-            if (!hitWallTris(cx + dx, feetY, cz, 0.28f)) cx += dx;
-            else if (!hitWallTris(cx + dx * 0.4f, feetY, cz, 0.24f)) cx += dx * 0.4f;
-            if (!hitWallTris(cx, feetY, cz + dz, 0.28f)) cz += dz;
-            else if (!hitWallTris(cx, feetY, cz + dz * 0.4f, 0.24f)) cz += dz * 0.4f;
+            if (!hitWallTris(cx + dx, feetY, cz, 0.18f)) cx += dx;
+            else if (!hitWallTris(cx + dx * 0.5f, feetY, cz, 0.14f)) cx += dx * 0.4f;
+            if (!hitWallTris(cx, feetY, cz + dz, 0.18f)) cz += dz;
+            else if (!hitWallTris(cx, feetY, cz + dz * 0.5f, 0.14f)) cz += dz * 0.4f;
 
             // Gravity & floor snapping
             float floorY = 0.f;
@@ -649,7 +658,7 @@ int main(void) {
                     for (size_t di = 0; di < gDoors.size(); di++) {
                         const DoorState& d = gDoors[di];
                         float ddx = d.cx0 - cx, ddy = d.cy0 - (cy - 2.0f), ddz = d.cz0 - cz;
-                        if (ddx*ddx + ddy*ddy*0.20f + ddz*ddz < 18.0f * 18.0f) {
+                        if (ddx*ddx + ddy*ddy*0.20f + ddz*ddz < 24.0f * 24.0f) {
                             gDoors[di].target = 1.83f;
                             gInstIsOpenDoor[d.instIdx] = 1;
                             opened++;
@@ -668,7 +677,7 @@ int main(void) {
                         if (ic.instIdx >= gInstHidden.size() || gInstHidden[ic.instIdx]) continue;
                         float sx = ic.x1 - ic.x0, sy = ic.y1 - ic.y0, sz = ic.z1 - ic.z0;
                         // Protect giant outer room/house shells so the whole house doesn't vanish
-                        if (sx > 12.0f || sz > 12.0f) continue;
+                        if (sx > 18.0f || sz > 18.0f) continue;
                         float mx = (ic.x0 + ic.x1) * 0.5f;
                         float my = (ic.y0 + ic.y1) * 0.5f;
                         float mz = (ic.z0 + ic.z1) * 0.5f;
@@ -718,6 +727,26 @@ int main(void) {
                     bob = sinf(walkBob) * 0.11f;
                 }
                 drawY = cy + bob;
+            }
+
+            // Update real 3D Granny AI (smooth slow chase toward player along floor)
+            if (wakeTimer <= 0 && gGrannyInst >= 0 && gGrannyInst < (int)gInst.size()) {
+                float toX = cx - grX, toZ = cz - grZ;
+                float dist = sqrtf(toX*toX + toZ*toZ);
+                if (dist > 2.8f && dist < 80.0f) {
+                    float spd = 0.032f; // slow steady stalk speed (~1.9 m/s)
+                    grX += (toX / dist) * spd;
+                    grZ += (toZ / dist) * spd;
+                    grYaw = atan2f(toX, toZ);
+                }
+                float gFloor = grY;
+                if (findFloorY(grX, grY + 1.0f, grZ, gFloor)) grY = gFloor;
+                else grY = cy - eyeH;
+                float* gm = gInst[gGrannyInst].model;
+                float Rg[16];
+                m4rotY(Rg, grYaw);
+                m4mul(Rg, grBase, gm);
+                gm[12] = grX; gm[13] = grY; gm[14] = grZ; gm[15] = 1.0f;
             }
 
             drawHouse3D(drawX, drawY, drawZ, drawYaw, drawPitch, P);

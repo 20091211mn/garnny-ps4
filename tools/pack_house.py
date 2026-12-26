@@ -223,7 +223,7 @@ def get_mesh_idx(mpid):
     except Exception:
         return -1
 
-TEX_SIZE = 256
+TEX_SIZE = 512
 tex_map = {}
 tex_list = []
 MAX_TEX = 400
@@ -243,7 +243,7 @@ def get_tex_idx(mat_pptr):
                 tname = getattr(t, "m_Name", "") or str(int(tp.path_id))
                 if tname in tex_map: return tex_map[tname]
                 if len(tex_list) >= MAX_TEX: return -1
-                img = t.image.convert("RGBA").resize((TEX_SIZE, TEX_SIZE), Image.BILINEAR)
+                img = t.image.convert("RGBA").resize((TEX_SIZE, TEX_SIZE), Image.LANCZOS)
                 tex_map[tname] = len(tex_list)
                 tex_list.append(img.tobytes())
                 if len(tex_list) <= 3: print(f"TEX_OK[{len(tex_list)-1}]={tname}", flush=True)
@@ -294,7 +294,7 @@ for gid, (mpid, matp) in skinned_renderers.items():
     ti = get_tex_idx(matp)
     instances.append((mi, ti, wmat)); inst_gids.append(gid)
     granny_added += 1
-    print(f"GRANNY_MESH_OK gid={gid} mpid={mpid} tex={ti} pos=({wx:.2f},{wy:.2f},{wz:.2f})", flush=True)
+    print(f"GRANNY_MESH_OK inst={len(instances)-1} gid={gid} mpid={mpid} tex={ti} pos=({wx:.2f},{wy:.2f},{wz:.2f})", flush=True)
 if granny_added == 0:
     print("GRANNY_MESH_WARN none_added", flush=True)
 
@@ -354,7 +354,7 @@ with open(out_bin, "wb") as f:
     if "inst_gids" in locals() and len(inst_gids) == len(instances):
         for _ii, _gid in enumerate(inst_gids):
             _nm = _go_names.get(_gid, "").lower()
-            if any(good in _nm for good in ("door", "puerta", "drawer", "lucka", "baklucka", "planka")) and not any(bad in _nm for bad in ("frame", "trigger", "lock", "keypad", "handle", "knob", "sensor", "stopper", "button", "text", "parent", "holder", "all_")):
+            if any(good in _nm for good in ("door", "puerta", "drawer", "lucka", "baklucka", "planka", "loda")) and not any(bad in _nm for bad in ("frame", "trigger", "lock", "keypad", "handle", "knob", "sensor", "stopper", "button", "text", "parent", "holder", "all_")):
                 _door_idxs.append(_ii)
     f.write(struct.pack("<4s6fI", b"GEXT", _bed_x, _bed_y, _bed_z, _gr_x, _gr_y, _gr_z, len(_door_idxs)))
     for _ii in _door_idxs:
