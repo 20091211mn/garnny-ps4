@@ -120,6 +120,8 @@ struct DoorState {
     float angle;
     float target;
     float cx0, cy0, cz0;
+    float x0, y0, z0, x1, y1, z1;
+    bool isDrawer;
 };
 struct ColTri { float ax,ay,az, bx,by,bz, cx,cy,cz; };
 struct InstCol {
@@ -214,6 +216,8 @@ static void buildMeshColliders(const std::vector<std::vector<float>>& meshVerts)
                 gDoors[di].cx0 = (ic.x0 + ic.x1) * 0.5f;
                 gDoors[di].cy0 = (ic.y0 + ic.y1) * 0.5f;
                 gDoors[di].cz0 = (ic.z0 + ic.z1) * 0.5f;
+                gDoors[di].x0 = ic.x0; gDoors[di].y0 = ic.y0; gDoors[di].z0 = ic.z0;
+                gDoors[di].x1 = ic.x1; gDoors[di].y1 = ic.y1; gDoors[di].z1 = ic.z1;
             }
         }
         if (ic.fCount > 0 || ic.wCount > 0) gInstCols.push_back(ic);
@@ -264,6 +268,29 @@ static float segDistSq2D(float px, float pz, float ax, float az, float bx, float
     float cx=ax+t*vx, cz=az+t*vz;
     float dx=px-cx, dz=pz-cz;
     return dx*dx+dz*dz;
+}
+
+static bool rayHitAABB(float ox, float oy, float oz, float dx, float dy, float dz,
+                       float x0, float y0, float z0, float x1, float y1, float z1,
+                       float maxT, float& outT) {
+    float tmin = 0.0f, tmax = maxT;
+    float p[3] = {ox, oy, oz}, d[3] = {dx, dy, dz};
+    float b0[3] = {x0, y0, z0}, b1[3] = {x1, y1, z1};
+    for (int i = 0; i < 3; i++) {
+        if (fabsf(d[i]) < 1e-6f) {
+            if (p[i] < b0[i] || p[i] > b1[i]) return false;
+        } else {
+            float inv = 1.0f / d[i];
+            float t1 = (b0[i] - p[i]) * inv;
+            float t2 = (b1[i] - p[i]) * inv;
+            if (t1 > t2) { float tmp = t1; t1 = t2; t2 = tmp; }
+            if (t1 > tmin) tmin = t1;
+            if (t2 < tmax) tmax = t2;
+            if (tmin > tmax) return false;
+        }
+    }
+    outT = tmin;
+    return true;
 }
 
 static bool nearAnyOpenDoor(float x, float feetY, float z) {
@@ -375,11 +402,16 @@ static bool loadSceneBin(const char* path) {
         uint32_t nd = 0; fread(&nd, 4, 1, fp);
         gHasBedCam = true;
         for (uint32_t i = 0; i < nd; i++) {
-            uint32_t ii = 0; if (fread(&ii, 4, 1, fp) != 1) break;
+            uint32_t raw = 0; if (fread(&raw, 4, 1, fp) != 1) break;
+            bool isDr = (raw & 0x80000000u) != 0;
+            uint32_t ii = raw & 0x7FFFFFFFu;
             if (ii < gInst.size()) {
                 DoorState ds;
-                ds.instIdx = ii; ds.angle = 0.f; ds.target = 0.f;
+                ds.instIdx = ii; ds.angle = 0.f; ds.target = 0.f; ds.isDrawer = isDr;
                 ds.cx0 = gInst[ii].model[12]; ds.cy0 = gInst[ii].model[13]; ds.cz0 = gInst[ii].model[14];
+                ds.x0 = ds.cx0 - 0.5f; ds.x1 = ds.cx0 + 0.5f;
+                ds.y0 = ds.cy0 - 1.0f; ds.y1 = ds.cy0 + 1.0f;
+                ds.z0 = ds.cz0 - 0.5f; ds.z1 = ds.cz0 + 0.5f;
                 memcpy(ds.baseModel, gInst[ii].model, sizeof(float) * 16);
                 gDoors.push_back(ds);
             }
@@ -514,7 +546,7 @@ static void drawHouse3D(float cx, float cy, float cz, float yaw, float pitch, co
 int main(void) {
     mkdir("/data/granny", 0777);
     remove(LOG_FILE);
-    glog("=== Granny PS4 (Build #57 - Open-Doorway Pass-Through Fix + MAX_TRIS 12000) ===");
+    glog("=== Granny PS4 (Build #58 - Granny Wall Collision + Real Patrol + Full-AABB Door Raycast) ===");
     if (!initPiglet()) { glog("init failed"); for(;;) sceKernelUsleep(100000); }
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE);
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_PAD);
@@ -540,8 +572,18 @@ int main(void) {
     float P[16]; m4persp(P, 1.1f, (float)OUT_W/(float)OUT_H, 0.1f, 600.f);
 
     // Real 3D Granny instance (injected last by pack_house.py, mesh_pid=800)
+    // Real level3 patrol waypoints extracted from full_audit.txt
+    static const float gPatrol[6][3] = {
+        {-30.30f, 12.57f, 13.07f},
+        {-18.68f, 12.57f,  1.07f},
+        { -6.40f, 12.57f, 11.58f},
+        {-32.47f, 20.35f, 11.58f},
+        {-24.87f, 20.35f,  2.23f},
+        {-14.70f,  6.53f,  9.05f}
+    };
+    int gPatrolIdx = 3;
     int gGrannyInst = (gInst.size() >= 2) ? (int)(gInst.size() - 1) : -1;
-    float grX = gSpawnX + 8.0f, grY = gSpawnY - 4.6f, grZ = gSpawnZ - 14.0f, grYaw = 0.f, grBob = 0.f;
+    float grX = gPatrol[0][0], grY = gPatrol[0][1], grZ = gPatrol[0][2], grYaw = 0.f, grBob = 0.f;
     float grBase[16];
     int gDay = 1;
     int caughtTimer = 0;
@@ -575,7 +617,7 @@ int main(void) {
                     gDay = 1; caughtTimer = 0; gNoClip = false; gGrannyFrozen = false;
                     eyeH = 4.6f;
                     cx = gSpawnX; cy = gSpawnY; cz = gSpawnZ; yaw = 0.f; pitch = 0.f; vy = 0.f;
-                    grX = gSpawnX + 8.0f; grY = gSpawnY - 4.6f; grZ = gSpawnZ - 14.0f;
+                    grX = gPatrol[0][0]; grY = gPatrol[0][1]; grZ = gPatrol[0][2]; gPatrolIdx = 3;
                 } else if (menuSel == 1) {
                     gAudioOn.store(!gAudioOn.load());
                 }
@@ -651,7 +693,7 @@ int main(void) {
             if (wakeTimer <= 0 && (edge & ORBIS_PAD_BUTTON_OPTIONS)) {
                 eyeH = 4.6f; cx=gSpawnX; cy=gSpawnY; cz=gSpawnZ; vy=0.f;
                 gDay = 1; caughtTimer = 0; gNoClip = false; gGrannyFrozen = false;
-                grX = gSpawnX + 8.0f; grY = gSpawnY - 4.6f; grZ = gSpawnZ - 14.0f;
+                grX = gPatrol[0][0]; grY = gPatrol[0][1]; grZ = gPatrol[0][2]; gPatrolIdx = 3;
                 for (size_t hi = 0; hi < gInstHidden.size(); hi++) gInstHidden[hi] = 0;
                 glog("RESET_FULL_GAME_AND_OBSTACLES");
             }
@@ -665,37 +707,60 @@ int main(void) {
                     ds.angle += diff * 0.18f;
                     const float* bm = ds.baseModel;
                     float* om = gInst[ds.instIdx].model;
-                    float R[16];
-                    float lenZ = sqrtf(bm[8]*bm[8] + bm[9]*bm[9] + bm[10]*bm[10]);
-                    bool useLocalZ = (lenZ > 1e-4f) && (fabsf(bm[9]) / lenZ > 0.70f);
-                    if (useLocalZ) m4rotZ(R, ds.angle);
-                    else m4rotY(R, ds.angle);
-                    m4mul(bm, R, om);
+                    if (ds.isDrawer) {
+                        // Authentic DrawerInteract: slide along local Z (no hinge rotation)
+                        float slide = (ds.angle / 1.83f) * 2.1f;
+                        float T[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,slide,1 };
+                        m4mul(bm, T, om);
+                    } else {
+                        float R[16];
+                        float lenZ = sqrtf(bm[8]*bm[8] + bm[9]*bm[9] + bm[10]*bm[10]);
+                        bool useLocalZ = (lenZ > 1e-4f) && (fabsf(bm[9]) / lenZ > 0.70f);
+                        if (useLocalZ) m4rotZ(R, ds.angle);
+                        else m4rotY(R, ds.angle);
+                        m4mul(bm, R, om);
+                    }
                 }
                 gInstIsOpenDoor[ds.instIdx] = (ds.target > 0.5f || fabsf(ds.angle) > 0.20f) ? 1 : 0;
             }
 
-            // Door interaction: X = door in FRONT of camera, Square = open all nearby doors (18m)
+            // Door interaction: REAL camera Raycast against FULL door 3D AABB (aim anywhere on a door!)
             bool nearDoor = false;
             int nearestDoor = -1;
             {
-                float fdx = -sinf(yaw), fdz = cosf(yaw);
-                float bestScore = 1e9f;
+                float cp = cosf(pitch);
+                float rdx = -sinf(yaw) * cp, rdy = sinf(pitch), rdz = cosf(yaw) * cp;
+                float bestT = 9.5f;
                 float bestDist = 0.f;
+                // Pass 1: exact raycast hitting ANY point of the door's full AABB (+0.25m pad for thin doors)
                 for (size_t di = 0; di < gDoors.size(); di++) {
                     const DoorState& d = gDoors[di];
-                    float ddx = d.cx0 - cx, ddy = d.cy0 - (cy - 2.0f), ddz = d.cz0 - cz;
-                    if (fabsf(ddy) > 3.2f) continue;
-                    float d2 = ddx*ddx + ddy*ddy*1.5f + ddz*ddz;
-                    if (d2 > 11.0f * 11.0f) continue;
-                    float dist = sqrtf(d2);
-                    float dot = (dist > 0.01f) ? (ddx*fdx + ddz*fdz) / dist : 1.0f;
-                    float score = dist - dot * 3.5f;
-                    if (dot > -0.25f && score < bestScore) {
-                        bestScore = score;
-                        bestDist = dist;
-                        nearestDoor = (int)di;
-                        nearDoor = true;
+                    float tHit = 0.f;
+                    if (rayHitAABB(cx, cy, cz, rdx, rdy, rdz,
+                                   d.x0 - 0.25f, d.y0 - 0.25f, d.z0 - 0.25f,
+                                   d.x1 + 0.25f, d.y1 + 0.25f, d.z1 + 0.25f,
+                                   bestT, tHit)) {
+                        bestT = tHit; bestDist = tHit; nearestDoor = (int)di; nearDoor = true;
+                    }
+                }
+                // Pass 2: closest point on door AABB fallback (within 5.5m on same floor)
+                if (nearestDoor < 0) {
+                    float bestScore = 1e9f;
+                    for (size_t di = 0; di < gDoors.size(); di++) {
+                        const DoorState& d = gDoors[di];
+                        float clx = (cx < d.x0) ? d.x0 : ((cx > d.x1) ? d.x1 : cx);
+                        float cly = (cy < d.y0) ? d.y0 : ((cy > d.y1) ? d.y1 : cy);
+                        float clz = (cz < d.z0) ? d.z0 : ((cz > d.z1) ? d.z1 : cz);
+                        float ddx = clx - cx, ddy = cly - cy, ddz = clz - cz;
+                        if (fabsf(ddy) > 3.2f) continue;
+                        float d2 = ddx*ddx + ddy*ddy*1.5f + ddz*ddz;
+                        if (d2 > 5.5f * 5.5f) continue;
+                        float dist = sqrtf(d2);
+                        float dot = (dist > 0.01f) ? (ddx*rdx + ddz*rdz) / dist : 1.0f;
+                        float score = dist - dot * 2.5f;
+                        if (dot > -0.15f && score < bestScore) {
+                            bestScore = score; bestDist = dist; nearestDoor = (int)di; nearDoor = true;
+                        }
                     }
                 }
                 if (wakeTimer <= 0 && (edge & ORBIS_PAD_BUTTON_CROSS) && nearestDoor >= 0) {
@@ -793,14 +858,16 @@ int main(void) {
                 grannyDist = sqrtf(toX*toX + toZ*toZ);
                 if (!gGrannyFrozen && caughtTimer <= 0) {
                     float detectRange = isSprinting ? 95.0f : ((b & ORBIS_PAD_BUTTON_L1) ? 16.0f : 50.0f);
-                    if (grannyDist > 2.2f && grannyDist < detectRange) {
+                    if (grannyDist > 2.2f && grannyDist < detectRange && fabsf(grY - (cy - eyeH)) < 4.5f) {
                         float spd = (1.6f + (gDay - 1) * 0.32f) / 60.0f;
                         if (isSprinting) spd *= 1.18f;
-                        grX += (toX / grannyDist) * spd;
-                        grZ += (toZ / grannyDist) * spd;
+                        float gsx = (toX / grannyDist) * spd;
+                        float gsz = (toZ / grannyDist) * spd;
+                        if (!hitWallTris(grX + gsx, grY, grZ, 0.35f)) grX += gsx;
+                        if (!hitWallTris(grX, grY, grZ + gsz, 0.35f)) grZ += gsz;
                         grYaw = atan2f(toX, toZ) + 1.5708f;
                         grBob += 0.15f;
-                    } else if (grannyDist <= 2.2f && !gNoClip) {
+                    } else if (grannyDist <= 2.2f && fabsf(grY - (cy - eyeH)) < 3.5f && !gNoClip) {
                         caughtTimer = 85;
                         gSfxTrig.store(2);
                         glog("GRANNY_CAUGHT day=%d pos=(%.2f,%.2f,%.2f)", gDay, cx, cy, cz);
@@ -828,7 +895,7 @@ int main(void) {
                         glog("NEXT_DAY day=%d", gDay);
                         wakeTimer = 140; dayBanner = 160;
                         eyeH = 4.6f; cx = gSpawnX; cy = gSpawnY; cz = gSpawnZ; vy = 0.f;
-                        grX = gSpawnX + 12.0f; grY = gSpawnY - 4.6f; grZ = gSpawnZ - 18.0f;
+                        grX = gPatrol[0][0]; grY = gPatrol[0][1]; grZ = gPatrol[0][2]; gPatrolIdx = 3;
                     }
                 }
             }
