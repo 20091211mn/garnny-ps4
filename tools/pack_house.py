@@ -87,6 +87,21 @@ def m4mul(a, b):
                           a[2*4+row]*b[c*4+2] + a[3*4+row]*b[c*4+3])
     return r
 
+def mat_det3(m):
+    a, b, c = m[0], m[4], m[8]
+    d, e, f = m[1], m[5], m[9]
+    g, h, i = m[2], m[6], m[10]
+    return a*(e*i - f*h) - b*(d*i - f*g) + c*(d*h - e*g)
+
+def flip_mesh_winding(verts):
+    out = []
+    for i in range(0, len(verts) - (len(verts) % 15), 15):
+        # Swap triangle vertices 1 and 2 (each vertex has 5 floats: x,y,z,u,v)
+        out.extend(verts[i:i+5])
+        out.extend(verts[i+10:i+15])
+        out.extend(verts[i+5:i+10])
+    return out
+
 def make_cube():
     faces = [
         ((-0.5,-0.5, 0.5),( 0.5,-0.5, 0.5),( 0.5, 0.5, 0.5),(-0.5, 0.5, 0.5)),
@@ -105,7 +120,7 @@ def make_cube():
 print(f"Loading raw PS3 assets from {raw_dir}...", flush=True)
 env = UnityPy.load(raw_dir)
 
-# Pass 1: index ALL Mesh, Material, Texture2D ObjectReaders by (assets_file_name, path_id) AND fallback by path_id
+# Pass 1: index ALL Mesh, Material, Texture2D ObjectReaders by path_id
 mesh_objs_by_pid = {}
 mat_objs_by_pid = {}
 tex_objs_by_pid = {}
@@ -113,6 +128,7 @@ transforms_by_tid = {}
 transforms_by_gid = {}
 mesh_filters = {}
 mesh_renderers = {}
+mr_enabled = {}
 skinned_renderers = {}  # gid -> (mpid, mat_pptr)
 go_names = {}
 go_active = {}
@@ -122,7 +138,6 @@ for obj in env.objects:
     tn = obj.type.name
     pid = int(obj.path_id)
     if tn == "Mesh":
-        # Prefer sharedassets1/3 if duplicate path_id
         if pid not in mesh_objs_by_pid or "sharedassets3" in af:
             mesh_objs_by_pid[pid] = obj
     elif tn == "Material":
@@ -155,6 +170,7 @@ for obj in env.objects:
                 mesh_filters[gid] = mpid
         elif tn == "MeshRenderer":
             gid = int(d.m_GameObject.path_id)
+            mr_enabled[gid] = bool(getattr(d, "m_Enabled", True))
             if d.m_Materials:
                 if getattr(d.m_Materials[0], "path_id", 0) != 0:
                     mesh_renderers[gid] = d.m_Materials[0]
@@ -167,7 +183,30 @@ for obj in env.objects:
     except Exception:
         pass
 
-print(f"Indexed mr={len(mesh_renderers)} meshes={len(mesh_objs_by_pid)} mats={len(mat_objs_by_pid)} tex={len(tex_objs_by_pid)} lvl1_mf={len(mesh_filters)}", flush=True)
+print(f"Indexed mr={len(mesh_renderers)} meshes={len(mesh_objs_by_pid)} mats={len(mat_objs_by_pid)} tex={len(tex_objs_by_pid)} lvl3_mf={len(mesh_filters)}", flush=True)
+
+tid_by_gid = {rec[4]: tid for tid, rec in transforms_by_tid.items()}
+
+# Check full ancestor chain for m_IsActive (fixes ~284 hidden/duplicate meshes from Build #57)
+active_cache = {}
+def is_active_in_hierarchy(gid):
+    if gid in active_cache:
+        return active_cache[gid]
+    cur = gid
+    res = True
+    for _ in range(40):
+        if not go_active.get(cur, True):
+            res = False
+            break
+        tid = tid_by_gid.get(cur)
+        if not tid or tid not in transforms_by_tid:
+            break
+        father = transforms_by_tid[tid][3]
+        if not father or father not in transforms_by_tid:
+            break
+        cur = transforms_by_tid[father][4]
+    active_cache[gid] = res
+    return res
 
 world_cache = {}
 def get_world(tid, depth=0):
@@ -181,47 +220,62 @@ def get_world(tid, depth=0):
     return w
 
 mesh_map = {}
+mesh_flip_map = {}
 mesh_list = []
 MAX_TRIS_PER_MESH = 12000
 
-def get_mesh_idx(mpid):
-    if mpid in mesh_map: return mesh_map[mpid]
-    if mpid == 10202:
-        mesh_map[mpid] = len(mesh_list)
+def get_mesh_idx(mpid, flip_winding=False):
+    if flip_winding and mpid in mesh_flip_map:
+        return mesh_flip_map[mpid]
+    if not flip_winding and mpid in mesh_map:
+        return mesh_map[mpid]
+
+    if mpid in mesh_map:
+        base_idx = mesh_map[mpid]
+    elif mpid == 10202:
+        base_idx = len(mesh_list)
+        mesh_map[mpid] = base_idx
         mesh_list.append(make_cube())
-        return mesh_map[mpid]
-    obj = mesh_objs_by_pid.get(mpid)
-    if obj is None:
-        return -1
-    try:
-        m = obj.read(check_read=False)
-        txt = m.export()
-        vs, vts = parse_obj_v_vt(txt)
-        vs = smart_fix_vec3(vs)
-        vts = smart_fix_vec2(vts)
-        if not vs: return -1
-        idx = read_indices_be(m, len(vs))
-        out = []
-        limit = min(len(idx) - (len(idx) % 3), MAX_TRIS_PER_MESH * 3)
-        for i in range(0, limit, 3):
-            i0, i1, i2 = idx[i], idx[i+1], idx[i+2]
-            if i0 >= len(vs) or i1 >= len(vs) or i2 >= len(vs): continue
-            tri = []
-            ok = True
-            for vi in (i0, i1, i2):
-                x, y, z = vs[vi]
-                u, v = vts[vi] if vi < len(vts) else (0.0, 0.0)
-                vals = (x, y, z, u, 1.0 - v)
-                if not all(math.isfinite(val) for val in vals):
-                    ok = False; break
-                tri.extend(vals)
-            if ok: out.extend(tri)
-        if len(out) < 15: return -1
-        mesh_map[mpid] = len(mesh_list)
-        mesh_list.append(out)
-        return mesh_map[mpid]
-    except Exception:
-        return -1
+    else:
+        obj = mesh_objs_by_pid.get(mpid)
+        if obj is None:
+            return -1
+        try:
+            m = obj.read(check_read=False)
+            txt = m.export()
+            vs, vts = parse_obj_v_vt(txt)
+            vs = smart_fix_vec3(vs)
+            vts = smart_fix_vec2(vts)
+            if not vs: return -1
+            idx = read_indices_be(m, len(vs))
+            out = []
+            limit = min(len(idx) - (len(idx) % 3), MAX_TRIS_PER_MESH * 3)
+            for i in range(0, limit, 3):
+                i0, i1, i2 = idx[i], idx[i+1], idx[i+2]
+                if i0 >= len(vs) or i1 >= len(vs) or i2 >= len(vs): continue
+                tri = []
+                ok = True
+                for vi in (i0, i1, i2):
+                    x, y, z = vs[vi]
+                    u, v = vts[vi] if vi < len(vts) else (0.0, 0.0)
+                    vals = (x, y, z, u, 1.0 - v)
+                    if not all(math.isfinite(val) for val in vals):
+                        ok = False; break
+                    tri.extend(vals)
+                if ok: out.extend(tri)
+            if len(out) < 15: return -1
+            base_idx = len(mesh_list)
+            mesh_map[mpid] = base_idx
+            mesh_list.append(out)
+        except Exception:
+            return -1
+
+    if not flip_winding:
+        return base_idx
+    flipped_idx = len(mesh_list)
+    mesh_list.append(flip_mesh_winding(mesh_list[base_idx]))
+    mesh_flip_map[mpid] = flipped_idx
+    return flipped_idx
 
 TEX_SIZE = 256
 HD_TEX_SIZE = 512
@@ -276,22 +330,37 @@ instances = []
 inst_gids = []
 skip_words = ("about", "button", "canvas", "text", "logo", "credit", "font")
 pos_xs, pos_ys, pos_zs = [], [], []
-tid_by_gid = {rec[4]: tid for tid, rec in transforms_by_tid.items()}
+skipped_inactive = 0
+skipped_disabled = 0
+flipped_neg_scale = 0
+bat_bloody_ok = 0
 
 for gid, mpid in mesh_filters.items():
     if gid not in transforms_by_gid: continue
     name = (go_names.get(gid, "") or "").lower()
     if any(w in name for w in skip_words): continue
-    if not go_active.get(gid, True): continue
+    if not is_active_in_hierarchy(gid):
+        skipped_inactive += 1
+        continue
+    if not mr_enabled.get(gid, True):
+        skipped_disabled += 1
+        continue
     wmat = get_world(tid_by_gid[gid])
     wx, wy, wz = wmat[12], wmat[13], wmat[14]
     if not (math.isfinite(wx) and math.isfinite(wy) and math.isfinite(wz)): continue
     if abs(wx) > 500 or abs(wy) > 500 or abs(wz) > 500: continue
-    mi = get_mesh_idx(mpid)
+    neg = mat_det3(wmat) < 0.0
+    mi = get_mesh_idx(mpid, flip_winding=neg)
     if mi < 0: continue
+    if neg:
+        flipped_neg_scale += 1
     ti = get_tex_idx(mesh_renderers.get(gid))
     instances.append((mi, ti, wmat)); inst_gids.append(gid)
     pos_xs.append(wx); pos_ys.append(wy); pos_zs.append(wz)
+    if "batbloody" in name:
+        bat_bloody_ok += 1
+
+print(f"FILTER_STATS skipped_inactive={skipped_inactive} skipped_disabled={skipped_disabled} flipped_neg_scale={flipped_neg_scale} bat_bloody={bat_bloody_ok}", flush=True)
 
 # Inject authentic SkinnedMeshRenderer Granny model (mesh_pid=800) right into scene
 granny_added = 0
@@ -305,7 +374,7 @@ for gid, (mpid, matp) in skinned_renderers.items():
     wx, wy, wz = wmat[12], wmat[13], wmat[14]
     if not (math.isfinite(wx) and math.isfinite(wy) and math.isfinite(wz)):
         continue
-    mi = get_mesh_idx(mpid)
+    mi = get_mesh_idx(mpid, flip_winding=(mat_det3(wmat) < 0.0))
     if mi < 0:
         print(f"GRANNY_MESH_FAIL gid={gid} mpid={mpid}", flush=True)
         continue
@@ -318,7 +387,6 @@ if granny_added == 0:
 
 if pos_xs:
     pos_xs.sort(); pos_ys.sort(); pos_zs.sort()
-    mid = len(pos_xs) // 2
     sx, sy, sz = -30.45, 11.62, 97.30  # fallback
     for _go in env.objects:
         if _go.type.name == "GameObject" and "level3" in str(getattr(_go.assets_file, "name", "") or "").lower():
@@ -347,14 +415,8 @@ with open(out_bin, "wb") as f:
     for mi, ti, wmat in instances:
         f.write(struct.pack("<ii16f", mi, ti, *wmat))
 
-    # --- GEXT footer: real level3 BedCam1 + GrannyPos + interactive Doors ---
-    _go_names = {}
-    for _go in env.objects:
-        if _go.type.name == "GameObject" and "level3" in str(getattr(_go.assets_file, "name", "") or "").lower():
-            try:
-                _go_names[int(_go.path_id)] = str(getattr(_go.read(), "m_Name", "") or "")
-            except Exception:
-                pass
+    # --- GEXT footer: real level3 BedCam1 + GrannyPos + separated Doors vs Drawers ---
+    _go_names = go_names
     _bed_x, _bed_y, _bed_z = sx - 1.94, sy - 1.35, sz - 0.66
     _gr_x, _gr_y, _gr_z = 0.0, 0.0, 0.0
     for _gid, _nm in _go_names.items():
@@ -369,32 +431,44 @@ with open(out_bin, "wb") as f:
             _gm = get_world(tid_by_gid[_gid])
             _gr_x, _gr_y, _gr_z = float(_gm[12]), float(_gm[13]), float(_gm[14])
             print(f"GEXT_GRANNY=({_gr_x:.2f},{_gr_y:.2f},{_gr_z:.2f})", flush=True)
-    # Real DoorController (script_pid=183) & DrawerInteract (script_pid=99) GameObjects from level3
+
+    # Separate real DoorController (script_pid=183) & DrawerInteract (script_pid=99)
     _real_door_gids = set()
+    _real_drawer_gids = set()
     for _mb in env.objects:
         if _mb.type.name == "MonoBehaviour" and "level3" in str(getattr(_mb.assets_file, "name", "") or "").lower():
             try:
                 _raw = _mb.get_raw_data()
                 if len(_raw) >= 32:
                     _spid = struct.unpack(">q", _raw[20:28])[0]
-                    if _spid in (183, 99):
-                        _real_door_gids.add(struct.unpack(">q", _raw[4:12])[0])
+                    _ggid = struct.unpack(">q", _raw[4:12])[0]
+                    if _spid == 183:
+                        _real_door_gids.add(_ggid)
+                    elif _spid == 99:
+                        _real_drawer_gids.add(_ggid)
             except Exception:
                 pass
-    print(f"REAL_DOOR_DRAWER_CTRL_GIDS={len(_real_door_gids)}", flush=True)
+    print(f"REAL_DOOR_CTRL={len(_real_door_gids)} REAL_DRAWER_CTRL={len(_real_drawer_gids)}", flush=True)
+
     _door_idxs = []
+    _drawer_cnt = 0
     if "inst_gids" in locals() and len(inst_gids) == len(instances):
         for _ii, _gid in enumerate(inst_gids):
             _nm = _go_names.get(_gid, "").lower()
-            _is_ctrl = (_gid in _real_door_gids)
-            _is_name = any(good in _nm for good in ("door", "puerta", "drawer", "lucka", "baklucka", "planka", "loda")) and not any(bad in _nm for bad in ("frame", "trigger", "lock", "keypad", "handle", "knob", "sensor", "stopper", "button", "text", "parent", "holder", "all_"))
-            if _is_ctrl or _is_name:
+            _is_drawer_ctrl = (_gid in _real_drawer_gids)
+            _is_door_ctrl = (_gid in _real_door_gids)
+            _is_drawer_name = any(w in _nm for w in ("drawer", "byroloda", "loda"))
+            _is_door_name = any(good in _nm for good in ("door", "puerta", "lucka", "baklucka", "planka")) and not any(bad in _nm for bad in ("frame", "trigger", "lock", "keypad", "handle", "knob", "sensor", "stopper", "button", "text", "parent", "holder", "all_"))
+            if _is_drawer_ctrl or _is_drawer_name:
+                # High bit 0x80000000 marks authentic sliding DrawerInteract
+                _door_idxs.append(_ii | 0x80000000)
+                _drawer_cnt += 1
+            elif _is_door_ctrl or _is_door_name:
                 _door_idxs.append(_ii)
     f.write(struct.pack("<4s6fI", b"GEXT", _bed_x, _bed_y, _bed_z, _gr_x, _gr_y, _gr_z, len(_door_idxs)))
     for _ii in _door_idxs:
         f.write(struct.pack("<I", _ii))
-    print(f"GEXT_DONE doors={len(_door_idxs)}", flush=True)
-
+    print(f"GEXT_DONE total={len(_door_idxs)} doors={len(_door_idxs)-_drawer_cnt} drawers={_drawer_cnt}", flush=True)
 
 sz_mb = os.path.getsize(out_bin) / (1024*1024)
 print(f"PACK_HOUSE_DONE tex={len(tex_list)} mesh={len(mesh_list)} inst={len(instances)} spawn=({sx:.2f},{sy:.2f},{sz:.2f}) size={sz_mb:.2f}MB", flush=True)
