@@ -225,8 +225,10 @@ def get_mesh_idx(mpid):
 
 TEX_SIZE = 256
 HD_TEX_SIZE = 512
-HD_BUDGET = 40
+UHD_TEX_SIZE = 1024
+HD_BUDGET = 50
 hd_used = 0
+uhd_used = 0
 hd_keys = ("granny", "wall", "floor", "wood", "door", "plaster", "golv", "brick", "carpet", "rug", "bed", "kitchen", "ceil", "roof", "metal", "tile", "dirt", "stone")
 tex_map = {}
 tex_list = []   # list of (tw, th, bytes)
@@ -234,7 +236,7 @@ MAX_TEX = 400
 
 tex_errs = 0
 def get_tex_idx(mat_pptr):
-    global tex_errs, hd_used
+    global tex_errs, hd_used, uhd_used
     if mat_pptr is None: return -1
     try:
         mat = mat_pptr.read()
@@ -249,10 +251,16 @@ def get_tex_idx(mat_pptr):
                 if len(tex_list) >= MAX_TEX: return -1
                 raw_img = t.image.convert("RGBA")
                 nl = tname.lower()
-                want_hd = (hd_used < HD_BUDGET) and (raw_img.width >= 512 or raw_img.height >= 512) and any(k in nl for k in hd_keys)
-                ts = HD_TEX_SIZE if want_hd else TEX_SIZE
-                if want_hd:
+                want_uhd = ("grannytexture1.8" in nl or "chapter_two_nightmare_texture" in nl) and (raw_img.width >= 1024 or raw_img.height >= 1024) and uhd_used < 2
+                want_hd = (not want_uhd) and (hd_used < HD_BUDGET) and (raw_img.width >= 512 or raw_img.height >= 512) and any(k in nl for k in hd_keys)
+                if want_uhd:
+                    ts = UHD_TEX_SIZE
+                    uhd_used += 1
+                elif want_hd:
+                    ts = HD_TEX_SIZE
                     hd_used += 1
+                else:
+                    ts = TEX_SIZE
                 img = raw_img.resize((ts, ts), Image.LANCZOS)
                 tex_map[tname] = len(tex_list)
                 tex_list.append((ts, ts, img.tobytes()))
@@ -332,7 +340,7 @@ with open(out_bin, "wb") as f:
     for tw, th, rgba in tex_list:
         f.write(struct.pack("<II", tw, th))
         f.write(rgba)
-    print(f"TEX_HD_USED={hd_used}/{len(tex_list)}", flush=True)
+    print(f"TEX_HD1024={uhd_used} TEX_HD512={hd_used} TOTAL={len(tex_list)}", flush=True)
     for verts in mesh_list:
         f.write(struct.pack("<I", len(verts) // 5))
         f.write(struct.pack(f"<{len(verts)}f", *verts))
@@ -361,11 +369,26 @@ with open(out_bin, "wb") as f:
             _gm = get_world(tid_by_gid[_gid])
             _gr_x, _gr_y, _gr_z = float(_gm[12]), float(_gm[13]), float(_gm[14])
             print(f"GEXT_GRANNY=({_gr_x:.2f},{_gr_y:.2f},{_gr_z:.2f})", flush=True)
+    # Real DoorController (script_pid=183) & DrawerInteract (script_pid=99) GameObjects from level3
+    _real_door_gids = set()
+    for _mb in env.objects:
+        if _mb.type.name == "MonoBehaviour" and "level3" in str(getattr(_mb.assets_file, "name", "") or "").lower():
+            try:
+                _raw = _mb.get_raw_data()
+                if len(_raw) >= 32:
+                    _spid = struct.unpack(">q", _raw[20:28])[0]
+                    if _spid in (183, 99):
+                        _real_door_gids.add(struct.unpack(">q", _raw[4:12])[0])
+            except Exception:
+                pass
+    print(f"REAL_DOOR_DRAWER_CTRL_GIDS={len(_real_door_gids)}", flush=True)
     _door_idxs = []
     if "inst_gids" in locals() and len(inst_gids) == len(instances):
         for _ii, _gid in enumerate(inst_gids):
             _nm = _go_names.get(_gid, "").lower()
-            if any(good in _nm for good in ("door", "puerta", "drawer", "lucka", "baklucka", "planka", "loda")) and not any(bad in _nm for bad in ("frame", "trigger", "lock", "keypad", "handle", "knob", "sensor", "stopper", "button", "text", "parent", "holder", "all_")):
+            _is_ctrl = (_gid in _real_door_gids)
+            _is_name = any(good in _nm for good in ("door", "puerta", "drawer", "lucka", "baklucka", "planka", "loda")) and not any(bad in _nm for bad in ("frame", "trigger", "lock", "keypad", "handle", "knob", "sensor", "stopper", "button", "text", "parent", "holder", "all_"))
+            if _is_ctrl or _is_name:
                 _door_idxs.append(_ii)
     f.write(struct.pack("<4s6fI", b"GEXT", _bed_x, _bed_y, _bed_z, _gr_x, _gr_y, _gr_z, len(_door_idxs)))
     for _ii in _door_idxs:

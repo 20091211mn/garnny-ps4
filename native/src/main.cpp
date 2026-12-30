@@ -312,10 +312,11 @@ static bool loadSceneBin(const char* path) {
     fread(&gSpawnX,4,1,fp); fread(&gSpawnY,4,1,fp); fread(&gSpawnZ,4,1,fp);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     gTex.resize(nTex, 0); std::vector<uint8_t> tbuf;
-    uint32_t nHdTex = 0;
+    uint32_t nHdTex = 0, nUhdTex = 0;
     for (uint32_t i=0; i<nTex; i++) {
         uint32_t tw=0, th=0; fread(&tw,4,1,fp); fread(&th,4,1,fp);
-        if (tw >= 512 || th >= 512) nHdTex++;
+        if (tw >= 1024 || th >= 1024) nUhdTex++;
+        else if (tw >= 512 || th >= 512) nHdTex++;
         size_t nb = (size_t)tw * th * 4; tbuf.resize(nb);
         if (fread(tbuf.data(),1,nb,fp) != nb) break;
         GLuint id=0; glGenTextures(1,&id); glBindTexture(GL_TEXTURE_2D,id);
@@ -327,7 +328,7 @@ static bool loadSceneBin(const char* path) {
         gTex[i]=id;
     }
     { std::vector<uint8_t>().swap(tbuf); }
-    glog("TEX_LOADED total=%u hd512=%u", nTex, nHdTex);
+    glog("TEX_LOADED total=%u hd512=%u hd1024=%u", nTex, nHdTex, nUhdTex);
     gMeshes.resize(nMesh, {0,0});
     std::vector<std::vector<float>> cpuMeshes(nMesh);
     for (uint32_t i=0; i<nMesh; i++) {
@@ -497,7 +498,7 @@ static void drawHouse3D(float cx, float cy, float cz, float yaw, float pitch, co
 int main(void) {
     mkdir("/data/granny", 0777);
     remove(LOG_FILE);
-    glog("=== Granny PS4 (Build #55 - Remove Invented Shake/FOV/Pulse + Clean Authentic Camera) ===");
+    glog("=== Granny PS4 (Build #56 - Real DoorController/DrawerInteract + Granny 1024 HD) ===");
     if (!initPiglet()) { glog("init failed"); for(;;) sceKernelUsleep(100000); }
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE);
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_PAD);
