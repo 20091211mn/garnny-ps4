@@ -293,17 +293,19 @@ static bool rayHitAABB(float ox, float oy, float oz, float dx, float dy, float d
     return true;
 }
 
+static int gLastHitInst = -1;
 static bool nearAnyOpenDoor(float x, float feetY, float z) {
     for (size_t di = 0; di < gDoors.size(); di++) {
         const DoorState& d = gDoors[di];
         if (!(d.target > 0.5f || fabsf(d.angle) > 0.20f)) continue;
         float ddx = d.cx0 - x, ddz = d.cz0 - z, ddy = d.cy0 - (feetY + 2.0f);
-        if (fabsf(ddy) < 3.2f && (ddx*ddx + ddz*ddz) < 2.8f * 2.8f) return true;
+        if (fabsf(ddy) < 3.6f && (ddx*ddx + ddz*ddz) < 3.6f * 3.6f) return true;
     }
     return false;
 }
 
 static bool hitWallTris(float x, float feetY, float z, float rad) {
+    gLastHitInst = -1;
     float r2 = rad * rad;
     float yLo = feetY + 1.65f, yHi = feetY + 3.95f;
     float ySlice[2] = { feetY + 2.00f, feetY + 3.25f };
@@ -317,7 +319,7 @@ static bool hitWallTris(float x, float feetY, float z, float rad) {
         // When walking through an OPEN doorway, skip small/thin child door meshes & frames (keep giant outer walls solid)
         if (inOpenDoorway) {
             float sx = ic.x1 - ic.x0, sz = ic.z1 - ic.z0;
-            if (sx < 5.5f && sz < 5.5f) continue;
+            if (sx < 7.5f && sz < 7.5f) continue;
         }
         if (x+rad < ic.x0 || x-rad > ic.x1 || z+rad < ic.z0 || z-rad > ic.z1) continue;
         if (ic.y1 < yLo || ic.y0 > yHi) continue;
@@ -583,7 +585,8 @@ int main(void) {
     };
     int gPatrolIdx = 3;
     int gGrannyInst = (gInst.size() >= 2) ? (int)(gInst.size() - 1) : -1;
-    float grX = gPatrol[0][0], grY = gPatrol[0][1], grZ = gPatrol[0][2], grYaw = 0.f, grBob = 0.f;
+    float grX = gPatrol[4][0], grY = gPatrol[4][1], grZ = gPatrol[4][2], grYaw = 0.f, grBob = 0.f;
+    int grStuck = 0, grLogCd = 0;
     float grBase[16];
     int gDay = 1;
     int caughtTimer = 0;
@@ -617,7 +620,7 @@ int main(void) {
                     gDay = 1; caughtTimer = 0; gNoClip = false; gGrannyFrozen = false;
                     eyeH = 4.6f;
                     cx = gSpawnX; cy = gSpawnY; cz = gSpawnZ; yaw = 0.f; pitch = 0.f; vy = 0.f;
-                    grX = gPatrol[0][0]; grY = gPatrol[0][1]; grZ = gPatrol[0][2]; gPatrolIdx = 3;
+                    grX = gPatrol[4][0]; grY = gPatrol[4][1]; grZ = gPatrol[4][2]; gPatrolIdx = 3; grStuck = 0;
                 } else if (menuSel == 1) {
                     gAudioOn.store(!gAudioOn.load());
                 }
@@ -668,10 +671,20 @@ int main(void) {
             if (gNoClip) {
                 cx += dx; cz += dz;
             } else {
+                static int blkLogCd = 0;
+                if (blkLogCd > 0) blkLogCd--;
+                bool bx = false, bz = false;
                 if (!hitWallTris(cx + dx, feetY, cz, 0.12f)) cx += dx;
                 else if (!hitWallTris(cx + dx * 0.5f, feetY, cz, 0.09f)) cx += dx * 0.4f;
+                else bx = (fabsf(dx) > 0.01f);
+                int hitX = gLastHitInst;
                 if (!hitWallTris(cx, feetY, cz + dz, 0.12f)) cz += dz;
                 else if (!hitWallTris(cx, feetY, cz + dz * 0.5f, 0.09f)) cz += dz * 0.4f;
+                else bz = (fabsf(dz) > 0.01f);
+                if ((bx || bz) && blkLogCd == 0) {
+                    glog("WALL_BLOCK inst=%d pos=(%.2f,%.2f,%.2f)", (bx ? hitX : gLastHitInst), cx, cy, cz);
+                    blkLogCd = 90;
+                }
             }
 
             // Gravity & floor snapping
@@ -693,7 +706,7 @@ int main(void) {
             if (wakeTimer <= 0 && (edge & ORBIS_PAD_BUTTON_OPTIONS)) {
                 eyeH = 4.6f; cx=gSpawnX; cy=gSpawnY; cz=gSpawnZ; vy=0.f;
                 gDay = 1; caughtTimer = 0; gNoClip = false; gGrannyFrozen = false;
-                grX = gPatrol[0][0]; grY = gPatrol[0][1]; grZ = gPatrol[0][2]; gPatrolIdx = 3;
+                grX = gPatrol[4][0]; grY = gPatrol[4][1]; grZ = gPatrol[4][2]; gPatrolIdx = 3; grStuck = 0;
                 for (size_t hi = 0; hi < gInstHidden.size(); hi++) gInstHidden[hi] = 0;
                 glog("RESET_FULL_GAME_AND_OBSTACLES");
             }
@@ -858,19 +871,50 @@ int main(void) {
                 grannyDist = sqrtf(toX*toX + toZ*toZ);
                 if (!gGrannyFrozen && caughtTimer <= 0) {
                     float detectRange = isSprinting ? 95.0f : ((b & ORBIS_PAD_BUTTON_L1) ? 16.0f : 50.0f);
-                    if (grannyDist > 2.2f && grannyDist < detectRange && fabsf(grY - (cy - eyeH)) < 4.5f) {
-                        float spd = (1.6f + (gDay - 1) * 0.32f) / 60.0f;
+                    bool sameFloor = (fabsf(grY - (cy - eyeH)) < 4.5f);
+                    float movedX = grX, movedZ = grZ;
+                    if (sameFloor && grannyDist > 2.2f && grannyDist < detectRange) {
+                        float spd = (1.8f + (gDay - 1) * 0.35f) / 60.0f;
                         if (isSprinting) spd *= 1.18f;
                         float gsx = (toX / grannyDist) * spd;
                         float gsz = (toZ / grannyDist) * spd;
-                        if (!hitWallTris(grX + gsx, grY, grZ, 0.35f)) grX += gsx;
-                        if (!hitWallTris(grX, grY, grZ + gsz, 0.35f)) grZ += gsz;
+                        if (!hitWallTris(grX + gsx, grY, grZ, 0.25f)) grX += gsx;
+                        if (!hitWallTris(grX, grY, grZ + gsz, 0.25f)) grZ += gsz;
                         grYaw = atan2f(toX, toZ) + 1.5708f;
                         grBob += 0.15f;
-                    } else if (grannyDist <= 2.2f && fabsf(grY - (cy - eyeH)) < 3.5f && !gNoClip) {
+                    } else if (sameFloor && grannyDist <= 2.2f && !gNoClip) {
                         caughtTimer = 85;
                         gSfxTrig.store(2);
                         glog("GRANNY_CAUGHT day=%d pos=(%.2f,%.2f,%.2f)", gDay, cx, cy, cz);
+                    } else {
+                        // Authentic level3 patrol between real upstairs waypoints (3 <-> 4)
+                        float px = gPatrol[gPatrolIdx][0], pz = gPatrol[gPatrolIdx][2];
+                        float wx = px - grX, wz = pz - grZ;
+                        float wd = sqrtf(wx*wx + wz*wz);
+                        if (wd < 1.8f) {
+                            gPatrolIdx = (gPatrolIdx == 3) ? 4 : 3;
+                            grStuck = 0;
+                        } else {
+                            float pspd = (1.35f + (gDay - 1) * 0.20f) / 60.0f;
+                            float gsx = (wx / wd) * pspd;
+                            float gsz = (wz / wd) * pspd;
+                            if (!hitWallTris(grX + gsx, grY, grZ, 0.25f)) grX += gsx;
+                            if (!hitWallTris(grX, grY, grZ + gsz, 0.25f)) grZ += gsz;
+                            grYaw = atan2f(wx, wz) + 1.5708f;
+                            grBob += 0.11f;
+                        }
+                    }
+                    if (fabsf(grX - movedX) < 0.002f && fabsf(grZ - movedZ) < 0.002f) {
+                        if (++grStuck > 75) {
+                            gPatrolIdx = (gPatrolIdx == 3) ? 4 : 3;
+                            grStuck = 0;
+                        }
+                    } else {
+                        grStuck = 0;
+                    }
+                    if (++grLogCd >= 240) {
+                        glog("GRANNY_POS (%.2f,%.2f,%.2f) dist=%.1f sameFloor=%d wp=%d", grX, grY, grZ, grannyDist, sameFloor ? 1 : 0, gPatrolIdx);
+                        grLogCd = 0;
                     }
                 }
                 float gFloor = grY;
@@ -895,7 +939,7 @@ int main(void) {
                         glog("NEXT_DAY day=%d", gDay);
                         wakeTimer = 140; dayBanner = 160;
                         eyeH = 4.6f; cx = gSpawnX; cy = gSpawnY; cz = gSpawnZ; vy = 0.f;
-                        grX = gPatrol[0][0]; grY = gPatrol[0][1]; grZ = gPatrol[0][2]; gPatrolIdx = 3;
+                        grX = gPatrol[4][0]; grY = gPatrol[4][1]; grZ = gPatrol[4][2]; gPatrolIdx = 3; grStuck = 0;
                     }
                 }
             }
