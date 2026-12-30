@@ -384,19 +384,19 @@ static bool initPiglet() {
     if ((int)sceKernelLoadStartModule((pre+"libScePrecompiledShaders.sprx").c_str(),0,NULL,0,NULL,&mret)<0) return false;
     OrbisPglConfig c; memset(&c,0,sizeof(c)); c.size=sizeof(c);
     c.flags=ORBIS_PGL_FLAGS_USE_COMPOSITE_EXT|ORBIS_PGL_FLAGS_USE_FLEXIBLE_MEMORY|0x60; c.processOrder=1;
-    c.systemSharedMemorySize=384*1024*1024; c.videoSharedMemorySize=768*1024*1024; c.maxMappedFlexibleMemory=256*1024*1024;
+    c.systemSharedMemorySize=250*1024*1024; c.videoSharedMemorySize=512*1024*1024; c.maxMappedFlexibleMemory=170*1024*1024;
     c.drawCommandBufferSize=4*1024*1024; c.lcueResourceBufferSize=4*1024*1024;
     c.dbgPosCmd_0x40=OUT_W; c.dbgPosCmd_0x44=OUT_H; c.unk_0x5C=2;
-    if (!scePigletSetConfigurationVSH(&c)) return false;
+    if (!scePigletSetConfigurationVSH(&c)) { glog("init: piglet cfg fail"); return false; }
     OrbisPglWindow w={0,OUT_W,OUT_H};
     EGLint at[]={EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_ALPHA_SIZE,8,EGL_DEPTH_SIZE,24,EGL_STENCIL_SIZE,0,EGL_SAMPLE_BUFFERS,0,EGL_SAMPLES,0,EGL_RENDERABLE_TYPE,EGL_OPENGL_ES2_BIT,EGL_SURFACE_TYPE,EGL_WINDOW_BIT,EGL_NONE};
     const EGLint ca[]={EGL_CONTEXT_CLIENT_VERSION,2,EGL_NONE}; const EGLint wa[]={EGL_RENDER_BUFFER,EGL_BACK_BUFFER,EGL_NONE};
     gD=eglGetDisplay(EGL_DEFAULT_DISPLAY); EGLint maj=0,min=0,nc=0; EGLConfig cfg;
-    if (gD==EGL_NO_DISPLAY||!eglInitialize(gD,&maj,&min)) return false;
+    if (gD==EGL_NO_DISPLAY||!eglInitialize(gD,&maj,&min)) { glog("init: eglInit fail"); return false; }
     eglBindAPI(EGL_OPENGL_ES_API); eglSwapInterval(gD,0);
     const int ds[3]={24,16,0};
     for (int i=0;i<3&&gS==EGL_NO_SURFACE;i++){ at[9]=ds[i]; if(eglChooseConfig(gD,at,&cfg,1,&nc)&&nc>0) gS=eglCreateWindowSurface(gD,cfg,&w,wa); }
-    if (gS==EGL_NO_SURFACE) return false;
+    if (gS==EGL_NO_SURFACE) { glog("init: eglSurface fail"); return false; }
     gC=eglCreateContext(gD,cfg,EGL_NO_CONTEXT,ca); if (gC==EGL_NO_CONTEXT) return false;
     eglMakeCurrent(gD,gS,gS,gC); glViewport(0,0,OUT_W,OUT_H);
 
@@ -497,7 +497,7 @@ static void drawHouse3D(float cx, float cy, float cz, float yaw, float pitch, co
 int main(void) {
     mkdir("/data/granny", 0777);
     remove(LOG_FILE);
-    glog("=== Granny PS4 (Build #53 - MEGA: Adaptive 512 HD + Day 1-5 + Stealth + R3 NoClip + L3 Freeze) ===");
+    glog("=== Granny PS4 (Build #54 - Fix initPiglet Pool + Adaptive 512 HD + Real GrannyAI 50m) ===");
     if (!initPiglet()) { glog("init failed"); for(;;) sceKernelUsleep(100000); }
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE);
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_PAD);
@@ -779,7 +779,7 @@ int main(void) {
                 float toX = cx - grX, toZ = cz - grZ;
                 grannyDist = sqrtf(toX*toX + toZ*toZ);
                 if (!gGrannyFrozen && caughtTimer <= 0) {
-                    float detectRange = isSprinting ? 95.0f : ((b & ORBIS_PAD_BUTTON_L1) ? 16.0f : 55.0f);
+                    float detectRange = isSprinting ? 95.0f : ((b & ORBIS_PAD_BUTTON_L1) ? 16.0f : 50.0f);
                     if (grannyDist > 2.2f && grannyDist < detectRange) {
                         float spd = (1.6f + (gDay - 1) * 0.32f) / 60.0f;
                         if (isSprinting) spd *= 1.18f;
