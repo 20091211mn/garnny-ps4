@@ -182,7 +182,7 @@ def get_world(tid, depth=0):
 
 mesh_map = {}
 mesh_list = []
-MAX_TRIS_PER_MESH = 4500
+MAX_TRIS_PER_MESH = 12000
 
 def get_mesh_idx(mpid):
     if mpid in mesh_map: return mesh_map[mpid]

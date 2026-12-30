@@ -266,16 +266,32 @@ static float segDistSq2D(float px, float pz, float ax, float az, float bx, float
     return dx*dx+dz*dz;
 }
 
+static bool nearAnyOpenDoor(float x, float feetY, float z) {
+    for (size_t di = 0; di < gDoors.size(); di++) {
+        const DoorState& d = gDoors[di];
+        if (!(d.target > 0.5f || fabsf(d.angle) > 0.20f)) continue;
+        float ddx = d.cx0 - x, ddz = d.cz0 - z, ddy = d.cy0 - (feetY + 2.0f);
+        if (fabsf(ddy) < 3.2f && (ddx*ddx + ddz*ddz) < 2.8f * 2.8f) return true;
+    }
+    return false;
+}
+
 static bool hitWallTris(float x, float feetY, float z, float rad) {
     float r2 = rad * rad;
     float yLo = feetY + 1.65f, yHi = feetY + 3.95f;
     float ySlice[2] = { feetY + 2.00f, feetY + 3.25f };
+    bool inOpenDoorway = nearAnyOpenDoor(x, feetY, z);
     for (size_t i = 0; i < gInstCols.size(); i++) {
         const InstCol& ic = gInstCols[i];
         if (!ic.wCount) continue;
         // Skip collision immediately for any open door/drawer!
         if (ic.instIdx < gInstIsOpenDoor.size() && gInstIsOpenDoor[ic.instIdx]) continue;
         if (ic.instIdx < gInstHidden.size() && gInstHidden[ic.instIdx]) continue;
+        // When walking through an OPEN doorway, skip small/thin child door meshes & frames (keep giant outer walls solid)
+        if (inOpenDoorway) {
+            float sx = ic.x1 - ic.x0, sz = ic.z1 - ic.z0;
+            if (sx < 5.5f && sz < 5.5f) continue;
+        }
         if (x+rad < ic.x0 || x-rad > ic.x1 || z+rad < ic.z0 || z-rad > ic.z1) continue;
         if (ic.y1 < yLo || ic.y0 > yHi) continue;
         for (uint32_t j = 0; j < ic.wCount; j++) {
@@ -498,7 +514,7 @@ static void drawHouse3D(float cx, float cy, float cz, float yaw, float pitch, co
 int main(void) {
     mkdir("/data/granny", 0777);
     remove(LOG_FILE);
-    glog("=== Granny PS4 (Build #56 - Real DoorController/DrawerInteract + Granny 1024 HD) ===");
+    glog("=== Granny PS4 (Build #57 - Open-Doorway Pass-Through Fix + MAX_TRIS 12000) ===");
     if (!initPiglet()) { glog("init failed"); for(;;) sceKernelUsleep(100000); }
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE);
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_PAD);
@@ -610,10 +626,10 @@ int main(void) {
             if (gNoClip) {
                 cx += dx; cz += dz;
             } else {
-                if (!hitWallTris(cx + dx, feetY, cz, 0.18f)) cx += dx;
-                else if (!hitWallTris(cx + dx * 0.5f, feetY, cz, 0.14f)) cx += dx * 0.4f;
-                if (!hitWallTris(cx, feetY, cz + dz, 0.18f)) cz += dz;
-                else if (!hitWallTris(cx, feetY, cz + dz * 0.5f, 0.14f)) cz += dz * 0.4f;
+                if (!hitWallTris(cx + dx, feetY, cz, 0.12f)) cx += dx;
+                else if (!hitWallTris(cx + dx * 0.5f, feetY, cz, 0.09f)) cx += dx * 0.4f;
+                if (!hitWallTris(cx, feetY, cz + dz, 0.12f)) cz += dz;
+                else if (!hitWallTris(cx, feetY, cz + dz * 0.5f, 0.09f)) cz += dz * 0.4f;
             }
 
             // Gravity & floor snapping
