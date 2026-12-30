@@ -497,7 +497,7 @@ static void drawHouse3D(float cx, float cy, float cz, float yaw, float pitch, co
 int main(void) {
     mkdir("/data/granny", 0777);
     remove(LOG_FILE);
-    glog("=== Granny PS4 (Build #54 - Fix initPiglet Pool + Adaptive 512 HD + Real GrannyAI 50m) ===");
+    glog("=== Granny PS4 (Build #55 - Remove Invented Shake/FOV/Pulse + Clean Authentic Camera) ===");
     if (!initPiglet()) { glog("init failed"); for(;;) sceKernelUsleep(100000); }
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE);
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_PAD);
@@ -766,12 +766,8 @@ int main(void) {
                 drawY = cy + bob;
             }
 
-            // Dynamic sprint FOV punch + panic camera shake when Granny is close
             bool isMoving = (fabsf(lx) > 0.15f || fabsf(ly) > 0.15f);
             bool isSprinting = isMoving && (b & ORBIS_PAD_BUTTON_L2) && !(b & ORBIS_PAD_BUTTON_L1);
-            float targetFov = isSprinting ? 1.20f : ((b & ORBIS_PAD_BUTTON_L1) ? 1.04f : 1.10f);
-            curFov += (targetFov - curFov) * 0.12f;
-            m4persp(P, curFov, (float)OUT_W/(float)OUT_H, 0.1f, 600.f);
 
             // Real 3D Granny AI: stealth (L1 crouch shrinks hearing), sprint noise, Day 1-5 speed scaling, catch loop
             float grannyDist = 999.f;
@@ -805,10 +801,7 @@ int main(void) {
 
             if (caughtTimer > 0) {
                 caughtTimer--;
-                shakePhase += 0.9f;
-                drawX += sinf(shakePhase * 3.1f) * 0.18f;
-                drawY += cosf(shakePhase * 4.3f) * 0.14f;
-                drawPitch += sinf(shakePhase * 2.5f) * 0.08f;
+                // Clean static hold (no invented sine-wave camera shake)
                 if (caughtTimer == 0) {
                     if (gDay >= 5) {
                         glog("GAME_OVER_DAY_5 -> MENU");
@@ -821,11 +814,6 @@ int main(void) {
                         grX = gSpawnX + 12.0f; grY = gSpawnY - 4.6f; grZ = gSpawnZ - 18.0f;
                     }
                 }
-            } else if (!gGrannyFrozen && wakeTimer <= 0 && grannyDist < 9.0f) {
-                float intensity = (9.0f - grannyDist) / 9.0f;
-                shakePhase += 0.35f;
-                drawX += sinf(shakePhase * 2.3f) * 0.04f * intensity;
-                drawY += cosf(shakePhase * 3.7f) * 0.03f * intensity;
             }
 
             drawHouse3D(drawX, drawY, drawZ, drawYaw, drawPitch, P);
@@ -836,11 +824,6 @@ int main(void) {
                 drawQuadVBO(gDotVBO, gDefaultTex, false);
                 if (nearDoor) {
                     glViewport(OUT_W/2 - 10, OUT_H/2 - 10, 20, 20);
-                    drawQuadVBO(gQuadVBO, gDefaultTex, false);
-                    glViewport(0, 0, OUT_W, OUT_H);
-                } else if (!gGrannyFrozen && grannyDist < 10.0f) {
-                    int ps = 8 + (int)((10.0f - grannyDist) * 1.4f + fabsf(sinf(shakePhase)) * 6.0f);
-                    glViewport(OUT_W/2 - ps/2, OUT_H/2 - ps/2, ps, ps);
                     drawQuadVBO(gQuadVBO, gDefaultTex, false);
                     glViewport(0, 0, OUT_W, OUT_H);
                 }
