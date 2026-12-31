@@ -341,8 +341,10 @@ static bool hitWallTris(float x, float feetY, float z, float rad) {
                         nc++;
                     }
                 }
-                if (nc == 2 && segDistSq2D(x, z, ix[0], iz[0], ix[1], iz[1]) < r2)
+                if (nc == 2 && segDistSq2D(x, z, ix[0], iz[0], ix[1], iz[1]) < r2) {
+                    gLastHitInst = (int)ic.instIdx;
                     return true;
+                }
             }
         }
     }
@@ -365,11 +367,12 @@ static bool loadSceneBin(const char* path) {
         size_t nb = (size_t)tw * th * 4; tbuf.resize(nb);
         if (fread(tbuf.data(),1,nb,fp) != nb) break;
         GLuint id=0; glGenTextures(1,&id); glBindTexture(GL_TEXTURE_2D,id);
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
         glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,(GLsizei)tw,(GLsizei)th,0,GL_RGBA,GL_UNSIGNED_BYTE,tbuf.data());
+        glGenerateMipmap(GL_TEXTURE_2D);
         gTex[i]=id;
     }
     { std::vector<uint8_t>().swap(tbuf); }
@@ -548,7 +551,7 @@ static void drawHouse3D(float cx, float cy, float cz, float yaw, float pitch, co
 int main(void) {
     mkdir("/data/granny", 0777);
     remove(LOG_FILE);
-    glog("=== Granny PS4 (Build #58 - Granny Wall Collision + Real Patrol + Full-AABB Door Raycast) ===");
+    glog("=== Granny PS4 (Build #62 - Mipmaps + Horiz Drawers + Granny Steer + Real WALL_BLOCK) ===");
     if (!initPiglet()) { glog("init failed"); for(;;) sceKernelUsleep(100000); }
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE);
     sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_PAD);
@@ -721,9 +724,17 @@ int main(void) {
                     const float* bm = ds.baseModel;
                     float* om = gInst[ds.instIdx].model;
                     if (ds.isDrawer) {
-                        // Authentic DrawerInteract: slide along local Z (no hinge rotation)
-                        float slide = (ds.angle / 1.83f) * 2.1f;
-                        float T[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,slide,1 };
+                        // Authentic DrawerInteract: pick horizontal local axis so drawers slide OUT, never UP
+                        float slide = (ds.angle / 1.83f) * 1.65f;
+                        float lenZ = sqrtf(bm[8]*bm[8] + bm[9]*bm[9] + bm[10]*bm[10]);
+                        float lenY = sqrtf(bm[4]*bm[4] + bm[5]*bm[5] + bm[6]*bm[6]);
+                        bool zVertical = (lenZ > 1e-4f) && (fabsf(bm[9]) / lenZ > 0.65f);
+                        bool yVertical = (lenY > 1e-4f) && (fabsf(bm[5]) / lenY > 0.65f);
+                        float tx = 0.f, ty = 0.f, tz = 0.f;
+                        if (zVertical && !yVertical) ty = slide;
+                        else if (!zVertical) tz = slide;
+                        else tx = slide;
+                        float T[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, tx,ty,tz,1 };
                         m4mul(bm, T, om);
                     } else {
                         float R[16];
@@ -905,7 +916,20 @@ int main(void) {
                         }
                     }
                     if (fabsf(grX - movedX) < 0.002f && fabsf(grZ - movedZ) < 0.002f) {
-                        if (++grStuck > 75) {
+                        grStuck++;
+                        if (grStuck > 18 && grStuck <= 75) {
+                            // Steer sideways around obstacle/corner instead of freezing in place
+                            float side = ((grStuck / 20) & 1) ? 1.0f : -1.0f;
+                            float px = gPatrol[gPatrolIdx][0] - grX;
+                            float pz = gPatrol[gPatrolIdx][2] - grZ;
+                            float pd = sqrtf(px*px + pz*pz);
+                            if (pd > 0.1f) {
+                                float sx = (-pz / pd) * side * 0.032f;
+                                float sz = ( px / pd) * side * 0.032f;
+                                if (!hitWallTris(grX + sx, grY, grZ, 0.22f)) grX += sx;
+                                if (!hitWallTris(grX, grY, grZ + sz, 0.22f)) grZ += sz;
+                            }
+                        } else if (grStuck > 75) {
                             gPatrolIdx = (gPatrolIdx == 3) ? 4 : 3;
                             grStuck = 0;
                         }
