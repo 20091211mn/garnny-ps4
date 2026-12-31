@@ -77,7 +77,14 @@ jobs:
             [ -f "$GITHUB_WORKSPACE/native/icon0.png" ] && cp "$GITHUB_WORKSPACE/native/icon0.png" sce_sys/icon0.png || true
             [ -f "$GITHUB_WORKSPACE/native/pic1.png" ] && cp "$GITHUB_WORKSPACE/native/pic1.png" sce_sys/pic1.png || true
             make
-            cp ./*.pkg "$GITHUB_WORKSPACE/GrannyPS4.pkg" )
+            cp ./*.pkg "$GITHUB_WORKSPACE/GrannyPS4.pkg"
+            mkdir -p "$GITHUB_WORKSPACE/GrannyPS4-Unpacked"
+            cp -r eboot.bin sce_sys sce_module assets "$GITHUB_WORKSPACE/GrannyPS4-Unpacked/" 2>/dev/null || cp -r eboot.bin sce_sys assets "$GITHUB_WORKSPACE/GrannyPS4-Unpacked/" )
+      - name: Upload Unpacked eboot.bin Folder
+        uses: actions/upload-artifact@v4
+        with:
+          name: GrannyPS4-Unpacked
+          path: GrannyPS4-Unpacked
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: granny-ps4-latest
