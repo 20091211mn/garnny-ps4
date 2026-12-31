@@ -280,10 +280,10 @@ def get_mesh_idx(mpid, flip_winding=False):
 TEX_SIZE = 256
 HD_TEX_SIZE = 512
 UHD_TEX_SIZE = 1024
-HD_BUDGET = 50
+HD_BUDGET = 120
 hd_used = 0
 uhd_used = 0
-hd_keys = ("granny", "wall", "floor", "wood", "door", "plaster", "golv", "brick", "carpet", "rug", "bed", "kitchen", "ceil", "roof", "metal", "tile", "dirt", "stone")
+hd_keys = ("granny", "wall", "floor", "wood", "door", "plaster", "golv", "brick", "carpet", "rug", "bed", "kitchen", "ceil", "roof", "metal", "tile", "dirt", "stone", "stair", "rail", "table", "shelf", "drawer", "closet", "window", "frame", "paint", "picture", "concrete", "iron", "steel", "rust")
 tex_map = {}
 tex_list = []   # list of (tw, th, bytes)
 MAX_TEX = 400
@@ -328,7 +328,7 @@ def get_tex_idx(mat_pptr):
 
 instances = []
 inst_gids = []
-skip_words = ("about", "button", "canvas", "text", "logo", "credit", "font")
+skip_words = ("about", "button", "canvas", "text", "logo", "credit", "font", "collider", "trigger", "hitbox", "raycast", "navmesh", "patrol", "blocker")
 pos_xs, pos_ys, pos_zs = [], [], []
 skipped_inactive = 0
 skipped_disabled = 0
